@@ -38,6 +38,7 @@ NEW_BERN_MANIFEST = FIXTURES / "new-bern-manifest.csv"
 CONFIG_DIR = Path(__file__).resolve().parents[1] / "config"
 LAKE_GENEVA, NEW_BERN, MARYVILLE = "5541450", "3746340", "4746380"
 TOOLS = {
+    "international_leads",
     "find_place",
     "discover_towns",
     "compare_finalists",

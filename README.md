@@ -127,6 +127,11 @@ values), and the landing, demo, and privacy pages still serve.
 
 ## What Lifescape does
 
+For overseas research, call `international_leads` (or `run_tool` with that name) with a
+country or `all`. It preserves place names from RetireAbroad as unverified research leads.
+It does not rank them or supply prices, tax, visa, or healthcare facts; the comparison engine
+and U.S. catalog do not cover overseas places.
+
 Lifescape helps a U.S. household find places where they might want to live. Start with one or two
 towns you like or supported qualities you want. Lifescape finds explainable town matches, helps
 you shape a shortlist, and then uses verified evidence to test the finalists against hard
