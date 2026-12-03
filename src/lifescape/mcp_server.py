@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import json
 import sqlite3
 import threading
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -30,6 +31,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from functools import cache, wraps
+from importlib import resources
 from io import StringIO
 from pathlib import Path
 from typing import Annotated, Any, Protocol, cast
@@ -724,6 +726,35 @@ def create_server(
             as_of=as_of,
         )
 
+    def international_leads(
+        country: Annotated[
+            str,
+            Field(min_length=1, max_length=120, description="Country name, or 'all'."),
+        ],
+    ) -> dict[str, Any]:
+        """List overseas place names preserved from RetireAbroad as research leads only."""
+        raw = (
+            resources.files("lifescape")
+            .joinpath("data", "international-leads.json")
+            .read_text(encoding="utf-8")
+        )
+        leads = json.loads(raw)
+        wanted = country.strip().casefold()
+        if not wanted:
+            raise ValueError("country must be a country name or 'all'")
+        selected = [
+            item for item in leads if wanted == "all" or item["country"].casefold() == wanted
+        ]
+        return {
+            "leads": selected,
+            "status": "unverified research leads; not ranked or decision evidence",
+            "limitations": (
+                "Lifescape's discovery, evidence and comparison tools support U.S. places only. "
+                "Verify current residence rules, healthcare, costs, taxes and currency risks "
+                "with authoritative sources before making a decision."
+            ),
+        }
+
     def find_place(
         query: Annotated[
             str,
@@ -1239,6 +1270,7 @@ def create_server(
 
     read_only = ToolAnnotations(read_only_hint=True, open_world_hint=False)
     tools: list[tuple[ToolFunction, ToolAnnotations | None]] = [
+        (international_leads, read_only),
         (find_place, None),
         (discover_towns, None),
         (compare_finalists, None),

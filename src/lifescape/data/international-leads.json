@@ -1,0 +1,78 @@
+[
+  {
+    "name": "Cartagena",
+    "country": "Colombia"
+  },
+  {
+    "name": "Medellín",
+    "country": "Colombia"
+  },
+  {
+    "name": "San José",
+    "country": "Costa Rica"
+  },
+  {
+    "name": "Tamarindo",
+    "country": "Costa Rica"
+  },
+  {
+    "name": "Bordeaux",
+    "country": "France"
+  },
+  {
+    "name": "Paris",
+    "country": "France"
+  },
+  {
+    "name": "Athens",
+    "country": "Greece"
+  },
+  {
+    "name": "Thessaloniki",
+    "country": "Greece"
+  },
+  {
+    "name": "Mexico City",
+    "country": "Mexico"
+  },
+  {
+    "name": "Mérida",
+    "country": "Mexico"
+  },
+  {
+    "name": "Puerto Vallarta",
+    "country": "Mexico"
+  },
+  {
+    "name": "Panama City",
+    "country": "Panama"
+  },
+  {
+    "name": "Algarve",
+    "country": "Portugal"
+  },
+  {
+    "name": "Lisbon",
+    "country": "Portugal"
+  },
+  {
+    "name": "Porto",
+    "country": "Portugal"
+  },
+  {
+    "name": "Barcelona",
+    "country": "Spain"
+  },
+  {
+    "name": "Costa del Sol",
+    "country": "Spain"
+  },
+  {
+    "name": "Bangkok",
+    "country": "Thailand"
+  },
+  {
+    "name": "Chiang Mai",
+    "country": "Thailand"
+  }
+]
