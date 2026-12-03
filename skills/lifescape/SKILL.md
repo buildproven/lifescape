@@ -78,6 +78,7 @@ do not guess where it is.
 
 ## Tools
 
+- `international_leads`: list overseas destination names as unverified research leads.
 - `find_place`: look up place IDs by town name or "Name, ST".
 - `discover_towns`: find towns like the owner's examples and wanted qualities (leads only).
 - `explain_town`: show where one town stands on the evidence and what is still unresolved.
