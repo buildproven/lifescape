@@ -25,6 +25,10 @@
   },
   "tools": [
     {
+      "name": "international_leads",
+      "description": "List unverified international destination names as research leads"
+    },
+    {
       "name": "find_place",
       "description": "Look up U.S. places by name and return their place IDs"
     },

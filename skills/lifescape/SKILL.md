@@ -78,6 +78,7 @@ do not guess where it is.
 
 ## Tools
 
+- `international_leads`: list overseas destination names as unverified research leads.
 - `find_place`: look up place IDs by town name or "Name, ST".
 - `discover_towns`: find towns like the owner's examples and wanted qualities (leads only).
 - `explain_town`: show where one town stands on the evidence and what is still unresolved.
@@ -92,9 +93,16 @@ do not guess where it is.
   arguments, run that tool. Call it first in a chat, and use it for a tool missing from your list
   (added after the chat started) instead of asking the owner to start a new chat.
 
+## International research leads
+
+For an overseas move, use `run_tool` to call `international_leads` with a country name or
+`all`. These names come from RetireAbroad and are leads only. Ask the owner which to investigate;
+verify current residence rules, healthcare, costs, taxes and currency risks with authoritative
+sources. The U.S. catalog and evidence engine cannot compare or rank these places.
+
 ## When not to use
 
-- Places outside the United States: the catalog holds U.S. places only.
+- Ranking places outside the United States: the catalog holds U.S. places only.
 - Questions about a mortgage, a home price for one listing, or a purchase decision: Lifescape
   does not make a purchase recommendation.
 - Real-world claims from the bundled benchmark: that evidence is synthetic and exists only to
