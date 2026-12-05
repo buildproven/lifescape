@@ -22,28 +22,50 @@ the token's ``sub`` and counts against that user's ``LIFESCAPE_DAILY_CALLS`` for
 ``create_hosted_mcp_app`` builds it from the deployment's environment for the public site
 (``lifescape.web.create_hosted_site``); with a setting missing or unusable, every owner path
 answers 503 naming the variables, so the site's pages still serve.
+
+Every ``/api/mcp`` request ends well inside the 30 s function limit (BUI-2337):
+
+- A signed-in GET answers 405 (``Allow: POST``): the server is stateless, so a standalone SSE
+  stream would carry nothing and stay open until the platform killed the function.
+- A request answers within ``REQUEST_BUDGET_SECONDS``; past it, a JSON-RPC error names the
+  method (and tool). A tool's public-data requests stop sooner, at
+  ``lifescape.mcp_server.OUTBOUND_TIMEOUT_SECONDS``, with an error that names the API.
+- Each answer is logged:
+  ``mcp request method=<JSON-RPC method> tool=<name> status=<code> duration_ms=<n> http=<verb>``.
 """
 
 from __future__ import annotations
 
+import json
 import logging
+import re
+import time
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 from urllib.parse import SplitResult, urlsplit
 
+import anyio
 import httpx2
+from mcp.server.auth.middleware.bearer_auth import RequireAuthMiddleware
 from mcp.server.auth.provider import TokenVerifier
 from mcp.server.auth.settings import AuthSettings
 from mcp.server.transport_security import TransportSecuritySettings
+from mcp_types import INVALID_REQUEST, REQUEST_TIMEOUT
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import ArgumentError
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from lifescape.mcp_server import (
     DAILY_CALLS_ENV,
     CallLimit,
     CallLimitConfigError,
+    ConnectorFactory,
     create_server,
     daily_calls_from_env,
 )
@@ -89,6 +111,17 @@ ALL_METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
 LOGGER = logging.getLogger(__name__)
 LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 DEFAULT_PORTS = {"http": 80, "https": 443}
+# The longest one /api/mcp request runs before it answers a JSON-RPC error (BUI-2337): above
+# the outbound limit, so a slow API is named first, and far below the 30 s function limit.
+REQUEST_BUDGET_SECONDS = 8.0
+# Seconds the hosted database store waits to connect, unless its URL sets connect_timeout.
+DATABASE_CONNECT_TIMEOUT_SECONDS = 5
+POSTGRES_BACKENDS = frozenset({"postgres", "postgresql"})
+# The longest POST body read to name its JSON-RPC method in the log; a longer one passes on
+# unread past this point and is logged as ``oversized``.
+MAX_NAMED_BODY_BYTES = 1024 * 1024
+# A client-sent method or tool name is logged only when it looks like one.
+LOGGABLE_NAME = re.compile(r"[A-Za-z0-9_./-]{1,64}")
 
 
 class HttpConfigError(ValueError):
@@ -139,6 +172,194 @@ def issuer_identifier(issuer_url: str) -> str:
     return issuer_url.strip().rstrip("/")
 
 
+@dataclass(frozen=True)
+class _RpcCall:
+    """What one /api/mcp request asks for, as far as its body tells: ``-`` when there is no
+    body to read (not a POST), ``unparsed`` when it is not one JSON-RPC message, ``oversized``
+    when it is longer than ``MAX_NAMED_BODY_BYTES``."""
+
+    method: str = "-"
+    request_id: str | int | None = None
+    tool: str | None = None
+
+    @property
+    def label(self) -> str:
+        return self.method if self.tool is None else f"{self.method} {self.tool}"
+
+
+def _loggable(value: object) -> str | None:
+    return value if isinstance(value, str) and LOGGABLE_NAME.fullmatch(value) else None
+
+
+def _rpc_call(body: bytes) -> _RpcCall:
+    try:
+        message: object = json.loads(body)
+    except ValueError:
+        return _RpcCall("unparsed")
+    if not isinstance(message, dict) or "method" not in message:
+        return _RpcCall("unparsed")
+    method = _loggable(message["method"]) or "unnamed"
+    raw_id = message.get("id")
+    request_id = raw_id if isinstance(raw_id, str | int) and not isinstance(raw_id, bool) else None
+    params = message.get("params")
+    tool = None
+    if method == "tools/call" and isinstance(params, dict):
+        tool = _loggable(params.get("name")) or "unnamed"
+    return _RpcCall(method, request_id, tool)
+
+
+def _log_answer(http_method: str, call: _RpcCall, status: int | str, duration_ms: int) -> None:
+    """One line per /api/mcp answer; the same values ride on the record for log search."""
+    LOGGER.info(
+        "mcp request method=%s tool=%s status=%s duration_ms=%d http=%s",
+        call.method,
+        call.tool or "-",
+        status,
+        duration_ms,
+        http_method,
+        extra={
+            "mcp_method": call.method,
+            "mcp_tool": call.tool,
+            "mcp_status": status,
+            "duration_ms": duration_ms,
+            "http_method": http_method,
+        },
+    )
+
+
+async def _read_body(receive: Receive, limit: int) -> tuple[bytes, bool]:
+    """The body, up to the first chunk past ``limit`` bytes, and whether it is all there."""
+    chunks: list[bytes] = []
+    size = 0
+    while True:
+        message = await receive()
+        if message["type"] != "http.request":
+            return b"".join(chunks), True
+        chunk: bytes = message.get("body", b"")
+        chunks.append(chunk)
+        size += len(chunk)
+        if not message.get("more_body", False):
+            return b"".join(chunks), True
+        if size > limit:
+            return b"".join(chunks), False
+
+
+def _replay(body: bytes, complete: bool, receive: Receive) -> Receive:
+    """A ``receive`` that gives the ``body`` already read once, then reads on from the client
+    (the rest of an incomplete body, then its disconnect)."""
+    pending = True
+
+    async def replay() -> Message:
+        nonlocal pending
+        if pending:
+            pending = False
+            return {"type": "http.request", "body": body, "more_body": not complete}
+        return await receive()
+
+    return replay
+
+
+class HostedRequestGuard:
+    """Ends every /api/mcp request within its budget and logs each answer (BUI-2337).
+
+    ``budget_seconds`` unset, ``REQUEST_BUDGET_SECONDS`` is read at each request. Past the
+    budget, a request with no answer yet gets a JSON-RPC error (HTTP 200, the request's id) that
+    names its method and tool. A POST's body (up to ``MAX_NAMED_BODY_BYTES``) is read to name
+    them and then handed on unchanged, so the OAuth challenge and the transport see the request
+    as it came.
+    """
+
+    def __init__(self, app: ASGIApp, budget_seconds: float | None = None) -> None:
+        self.app = app
+        self.budget_seconds = budget_seconds
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        seconds = REQUEST_BUDGET_SECONDS if self.budget_seconds is None else self.budget_seconds
+        started = time.perf_counter()
+        call = _RpcCall()
+        status: int | None = None
+        outcome = "none"
+
+        async def tracked(message: Message) -> None:
+            nonlocal status
+            if message["type"] == "http.response.start":
+                status = int(message["status"])
+            await send(message)
+
+        try:
+            with anyio.move_on_after(seconds) as budget:
+                downstream = receive
+                if scope["method"] == "POST":
+                    body, complete = await _read_body(receive, MAX_NAMED_BODY_BYTES)
+                    call = _rpc_call(body) if complete else _RpcCall("oversized")
+                    downstream = _replay(body, complete, receive)
+                await self.app(scope, downstream, tracked)
+            if budget.cancelled_caught and status is None:
+                await self._overdue(call, seconds)(scope, receive, tracked)
+        except Exception:
+            outcome = "error"
+            raise
+        finally:
+            _log_answer(
+                scope["method"],
+                call,
+                outcome if status is None else status,
+                round((time.perf_counter() - started) * 1000),
+            )
+
+    @staticmethod
+    def _overdue(call: _RpcCall, seconds: float) -> Response:
+        data: dict[str, Any] = {"method": call.method}
+        if call.tool is not None:
+            data["tool"] = call.tool
+        message = (
+            f"{call.label} did not finish within {seconds:g} s, so the server "
+            "stopped waiting. Try again; if it keeps happening, ask for less at once."
+        )
+        error = {"code": REQUEST_TIMEOUT, "message": message, "data": data}
+        return JSONResponse({"jsonrpc": "2.0", "id": call.request_id, "error": error})
+
+
+def _no_standalone_stream(app: ASGIApp) -> ASGIApp:
+    """``app`` with GET refused: a stateless server has nothing to send on a standalone SSE
+    stream, so it would only stay open until the function limit (BUI-2337). The Streamable
+    HTTP transport lets a server answer 405 instead."""
+
+    async def refuse_get(scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http" and scope["method"] == "GET":
+            error = {
+                "code": INVALID_REQUEST,
+                "message": (
+                    "Method Not Allowed: this server is stateless and opens no standalone "
+                    "SSE stream; send each JSON-RPC message by POST"
+                ),
+            }
+            response = JSONResponse(
+                {"jsonrpc": "2.0", "id": None, "error": error},
+                status_code=405,
+                headers={"Allow": "POST"},
+            )
+            await response(scope, receive, send)
+            return
+        await app(scope, receive, send)
+
+    return refuse_get
+
+
+def _guard_mcp_route(app: Starlette, budget_seconds: float | None) -> None:
+    """Refuse a signed-in GET after the auth check, and hold every request to the budget."""
+    routes = [item for item in app.routes if isinstance(item, Route) and item.path == MCP_PATH]
+    require_auth = routes[0].app if len(routes) == 1 else None
+    if not isinstance(require_auth, RequireAuthMiddleware):
+        raise TypeError(f"{MCP_PATH} is not one route behind the bearer-token check")
+    route = routes[0]
+    require_auth.app = _no_standalone_stream(require_auth.app)
+    route.app = HostedRequestGuard(require_auth, budget_seconds)
+
+
 def create_http_app(
     *,
     output_dir: Path,
@@ -148,12 +369,19 @@ def create_http_app(
     config_dir: Path | None = None,
     store: Store | None = None,
     call_limit: CallLimit | None = None,
+    request_budget_seconds: float | None = None,
+    outbound_timeout_seconds: float | None = None,
+    live_connectors: ConnectorFactory | None = None,
 ) -> Starlette:
     """Build the ASGI app for the hosted endpoint at ``<base_url>/api/mcp``.
 
     ``store`` keeps research packets and run report indexes; unset, ``LIFESCAPE_STORE`` in the
     process environment picks it (``lifescape.mcp_server.create_server``). ``call_limit`` sets
     each signed-in user's tool calls per UTC day (default ``CallLimit()``).
+    ``request_budget_seconds`` (default ``REQUEST_BUDGET_SECONDS``) bounds each request and
+    ``outbound_timeout_seconds`` (default ``lifescape.mcp_server.OUTBOUND_TIMEOUT_SECONDS``)
+    each tool call's public-data requests (BUI-2337); ``live_connectors`` builds those
+    connectors (default: the public-data connectors).
 
     Run its lifespan (any ASGI server does) before serving requests: it starts the Streamable
     HTTP session manager. Sessions are stateless and answers are JSON, so any replica can serve
@@ -175,8 +403,10 @@ def create_http_app(
         token_verifier=token_verifier,
         store=store,
         call_limit=call_limit,
+        outbound_timeout_seconds=outbound_timeout_seconds,
+        live_connectors=live_connectors,
     )
-    return server.streamable_http_app(
+    app = server.streamable_http_app(
         streamable_http_path=MCP_PATH,
         stateless_http=True,
         json_response=True,
@@ -185,6 +415,8 @@ def create_http_app(
             allowed_origins=[origin],
         ),
     )
+    _guard_mcp_route(app, request_budget_seconds)
+    return app
 
 
 def create_owner_http_app(
@@ -196,6 +428,7 @@ def create_owner_http_app(
     github_transport: httpx2.AsyncBaseTransport | None = None,
     store: Store | None = None,
     call_limit: CallLimit | None = None,
+    live_connectors: ConnectorFactory | None = None,
 ) -> Starlette:
     """Build the hosted app: the MCP endpoint and its authorization server.
 
@@ -205,7 +438,8 @@ def create_owner_http_app(
     ``store`` unset, ``LIFESCAPE_STORE`` in ``env`` picks it. A database store also records
     spent codes and refresh tokens, so every replica on that database refuses a grant another
     replica exchanged (BUI-2027); the local store is one process, so they are recorded in it.
-    ``github_transport`` replaces the network for tests.
+    ``github_transport`` replaces the network for tests, and ``live_connectors`` the
+    public-data connectors (``create_http_app``).
     """
     settings = OAuthSettings.from_env(env)
     limit = CallLimit(per_day=daily_calls_from_env(env)) if call_limit is None else call_limit
@@ -226,9 +460,23 @@ def create_owner_http_app(
         config_dir=config_dir,
         store=records,
         call_limit=limit,
+        live_connectors=live_connectors,
     )
     app.router.routes.extend(authorization.routes())
     return app
+
+
+def _with_connect_timeout(url: str) -> str:
+    """``url`` with ``connect_timeout`` for a Postgres database, unless it sets one, so an
+    unreachable database fails in seconds instead of at the function limit (BUI-2337)."""
+    try:
+        parsed = make_url(url)
+    except (ArgumentError, ValueError):
+        return url  # DatabaseStore.from_url names the problem
+    if parsed.get_backend_name() not in POSTGRES_BACKENDS or "connect_timeout" in parsed.query:
+        return url
+    timeout = {"connect_timeout": str(DATABASE_CONNECT_TIMEOUT_SECONDS)}
+    return parsed.update_query_dict(timeout).render_as_string(hide_password=False)
 
 
 def _hosted_store(env: Mapping[str, str]) -> tuple[Store | None, list[str], list[str]]:
@@ -245,7 +493,7 @@ def _hosted_store(env: Mapping[str, str]) -> tuple[Store | None, list[str], list
         return None, missing, invalid
     try:
         owner = env.get(OWNER_LOGIN_ENV, "").strip() or None
-        return DatabaseStore.from_url(url, owner=owner), [], []
+        return DatabaseStore.from_url(_with_connect_timeout(url), owner=owner), [], []
     except StoreConfigError:
         # The message can name the URL's host and user; the 503 names the variable only.
         return None, [], [DATABASE_URL_ENV]
