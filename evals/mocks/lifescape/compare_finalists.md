@@ -1,0 +1,1 @@
+{"run_id":"run_eval_1","ranked":[{"place":"Petoskey, MI","rank":1,"score":0.71,"rank_stability":"stable"},{"place":"Port Townsend, WA","rank":2,"score":0.64,"rank_stability":"moderate"}],"blocked":[{"place":"Beaufort, NC","gate":"winter_severity","state":"UNKNOWN","missing":["winter_severity has no approved value"]}],"note":"synthetic eval mock"}

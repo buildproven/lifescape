@@ -60,6 +60,7 @@ from lifescape.discovery import (
 from lifescape.discovery import load_catalog as load_place_catalog
 from lifescape.evidence import EvidenceError, ingest_csv, validate_unique_headers
 from lifescape.evidence_audit import EvidenceAudit, audit_manual_evidence
+from lifescape.mcp_skills import SkillsExtension
 from lifescape.models import (
     GateDefinition,
     GateState,
@@ -1519,6 +1520,7 @@ def create_server(
             "Call delete_my_data only when the user asks to delete all their Lifescape data."
         ),
         tools=[*registered, door],
+        extensions=[SkillsExtension()],
         auth=auth,
         token_verifier=token_verifier,
     )

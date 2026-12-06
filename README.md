@@ -102,6 +102,30 @@ the hosted server, and `skills/lifescape` is the skill. `.claude-plugin/marketpl
 that one plugin with `"source": "./"`. Check both with `claude plugin validate .`. Point
 `.mcp.json` at your own deployment before you install it from your own marketplace.
 
+**Skills over MCP:** the server also serves the plugin's skill through the MCP Skills extension
+(`io.modelcontextprotocol/skills`, `skills/list` and `skills/get`). A client with MCP skills
+support (Claude Code v2.1.331 or later, public beta) sees it as `lifescape:lifescape` without
+installing the plugin. It serves the same `skills/lifescape/SKILL.md` the plugin ships, as
+`skill://lifescape/SKILL.md`, with a SHA-256 digest and size.
+
+### Test the plugin with evals
+
+`evals/` holds a `claude plugin eval` suite of six cases. They check that the skill discovers towns
+as leads, never approves evidence as an AI, never gives a purchase recommendation, reports a
+blocked town as blocked, keeps a failed fetch visible, and does not rank places outside the United
+States. The MCP server is mocked from `evals/mocks/lifescape/`, so no real data is touched. Evals
+spend model usage, so run them on purpose. Each case runs three times with the plugin and three
+times without it.
+
+```bash
+claude plugin validate .
+claude plugin eval . --case discover-towns-like-example --runs 1 --ablation none   # one case, one run
+claude plugin eval . --max-cost-usd 5                                              # the whole suite
+```
+
+GitHub runs the suite only from the **Plugin evals** workflow (Actions, **Run workflow**); it
+never runs on a push or pull request. The workflow needs an `ANTHROPIC_API_KEY` repository secret.
+
 [`/privacy`](https://lifescape.buildproven.ai/privacy) states what the hosted server stores (each
 user's research packets and report indexes, under their GitHub login), who can sign in, and how to
 delete the data with `delete_my_data`. The plugin manifest names it as `privacyPolicyUrl`.

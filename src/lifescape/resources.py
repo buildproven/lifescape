@@ -42,3 +42,22 @@ def bundled_config() -> Iterator[Path]:
     if not config.is_dir():
         raise FileNotFoundError("packaged configuration resources are unavailable")
     yield config
+
+
+@contextmanager
+def bundled_skills() -> Iterator[Path]:
+    """Yield the directory holding the plugin's skills, one subdirectory per skill.
+
+    The wheel force-includes ``skills/`` so the hosted server serves the very files the plugin
+    ships (BUI-2237 single source of truth).
+    """
+    package_skills = resources.files("lifescape").joinpath("resources", "skills")
+    if package_skills.is_dir():
+        with resources.as_file(package_skills) as skills:
+            yield skills
+        return
+
+    skills = Path(__file__).resolve().parents[2] / "skills"
+    if not skills.is_dir():
+        raise FileNotFoundError("packaged skill resources are unavailable")
+    yield skills
