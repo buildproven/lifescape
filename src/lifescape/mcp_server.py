@@ -26,6 +26,7 @@ import hashlib
 import json
 import sqlite3
 import threading
+import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -43,11 +44,13 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.mcpserver.tools import Tool
 from mcp.server.mcpserver.utilities.func_metadata import ArgModelBase
-from mcp_types import ToolAnnotations
+from mcp.shared.exceptions import MCPError
+from mcp_types import REQUEST_TIMEOUT, ToolAnnotations
 from pydantic import ConfigDict, Field, ValidationError
 
 from lifescape.config import load_configuration, load_gates, load_metrics, load_sources
 from lifescape.connectors import CensusAcsConnector, Connector, NoaaGsoyConnector
+from lifescape.connectors.base import DataRequest, RawResponse, ValidationResult
 from lifescape.discovery import (
     DEFAULT_RECOMMENDATION_LIMIT,
     CatalogUnavailableError,
@@ -109,6 +112,15 @@ FETCH_RATIONALE = "The owner named this town for live evidence through the MCP s
 # standard behind it, to protect the free public data APIs; the deployment changes it here.
 DAILY_CALLS_ENV = "LIFESCAPE_DAILY_CALLS"
 DEFAULT_DAILY_CALLS = 200
+# The longest one hosted tool call waits on public-data APIs, all its requests together
+# (BUI-2337). It stays below the hosted request budget (``lifescape.mcp_http``), which stays
+# below the 30 s function limit, so a slow API gives an error that names it, not a timeout.
+OUTBOUND_TIMEOUT_SECONDS = 6.0
+# Each public-data connector's source and host, for an error a person can read.
+OUTBOUND_SOURCES = {
+    CensusAcsConnector.name: ("Census ACS", "api.census.gov"),
+    NoaaGsoyConnector.name: ("NOAA GSOY", "www.ncei.noaa.gov"),
+}
 
 PlaceId = Annotated[str, Field(min_length=1, max_length=64)]
 MetricId = Annotated[str, Field(min_length=1, max_length=64)]
@@ -170,6 +182,87 @@ class CallLimitConfigError(ValueError):
 
 class CallLimitError(ValueError):
     """The signed-in user has made every tool call allowed this UTC day."""
+
+
+class OutboundTimeoutError(MCPError):
+    """A public-data API did not answer within the tool call's outbound time limit.
+
+    An ``MCPError``, so the client gets a JSON-RPC error that names the call (``data.call``).
+    """
+
+    def __init__(self, call: str, seconds: float) -> None:
+        source = OUTBOUND_SOURCES.get(call)
+        named = call if source is None else f"{source[0]} ({call}, {source[1]})"
+        super().__init__(
+            code=REQUEST_TIMEOUT,
+            message=(
+                f"{named} did not answer within {seconds:g} s, so the tool call stopped and "
+                "saved nothing. Try again later, or ask for fewer towns."
+            ),
+            data={"call": call, "timeout_seconds": seconds},
+        )
+
+
+class _OutboundDeadline:
+    """One time limit that every outbound call of one tool call shares.
+
+    The clock starts at the first outbound call, so local work before it (loading the
+    catalog on a cold start) never uses up the time the public-data APIs get.
+    """
+
+    def __init__(self, seconds: float) -> None:
+        self.seconds = seconds
+        self._ends: float | None = None
+
+    def call[T](self, name: str, work: Callable[[], T]) -> T:
+        """Run ``work`` (an outbound call named ``name``) and give its result or its exception.
+
+        Past the deadline, stop waiting and raise ``OutboundTimeoutError``. ``work`` runs in a
+        daemon thread, which nothing can stop: an abandoned one ends at its own socket timeout
+        and its result is dropped.
+        """
+        results: list[T] = []
+        failures: list[BaseException] = []
+
+        def run() -> None:
+            try:
+                results.append(work())
+            except BaseException as exc:  # handed to the caller's thread, raised there
+                failures.append(exc)
+
+        if self._ends is None:
+            self._ends = time.monotonic() + self.seconds
+        remaining = self._ends - time.monotonic()
+        if remaining <= 0:
+            raise OutboundTimeoutError(name, self.seconds)
+        worker = threading.Thread(target=run, name=f"lifescape-{name}", daemon=True)
+        worker.start()
+        worker.join(remaining)
+        if worker.is_alive():
+            raise OutboundTimeoutError(name, self.seconds)
+        if failures:
+            raise failures[0]
+        return results[0]
+
+
+class _BoundedConnector:
+    """``connector`` with each request it sends held to ``deadline``. Its other steps parse
+    a response already received, so they run as they are."""
+
+    def __init__(self, connector: Connector, deadline: _OutboundDeadline) -> None:
+        self.name = connector.name
+        self.supported_metric_ids = connector.supported_metric_ids
+        self._connector = connector
+        self._deadline = deadline
+
+    def fetch(self, request: DataRequest) -> RawResponse:
+        return self._deadline.call(self.name, lambda: self._connector.fetch(request))
+
+    def normalize(self, response: RawResponse) -> list[ObservationRecord]:
+        return self._connector.normalize(response)
+
+    def validate(self, observations: list[ObservationRecord]) -> ValidationResult:
+        return self._connector.validate(observations)
 
 
 class CallLedger(Protocol):
@@ -590,21 +683,27 @@ def create_server(
     *,
     output_dir: Path,
     config_dir: Path | None = None,
-    live_connectors: ConnectorFactory = _default_connectors,
+    live_connectors: ConnectorFactory | None = None,
     auth: AuthSettings | None = None,
     token_verifier: TokenVerifier | None = None,
     store: Store | None = None,
     call_limit: CallLimit | None = None,
+    outbound_timeout_seconds: float | None = None,
 ) -> MCPServer:
     """Build the Lifescape MCP server. ``config_dir`` defaults to the packaged config;
-    ``live_connectors`` builds the public-data connectors each ``fetch_live_evidence`` uses.
-    ``auth`` and ``token_verifier`` make the hosted HTTP app an OAuth resource server
-    (``lifescape.mcp_http``); the stdio server leaves both unset. ``store`` keeps research
+    ``live_connectors`` builds the public-data connectors each ``fetch_live_evidence`` uses
+    (unset: ``_default_connectors``, looked up at each call). ``auth`` and ``token_verifier``
+    make the hosted HTTP app an OAuth resource server (``lifescape.mcp_http``); the stdio
+    server leaves both unset. ``store`` keeps research
     packets and run report indexes; unset, ``LIFESCAPE_STORE`` picks it (``store_from_env``)
     and a bad setting fails here, before any tool runs. ``LIFESCAPE_RESEARCH_GEOGRAPHIES``
     supplies configured source geographies (such as NOAA station-years) for
     ``fetch_live_evidence``; a malformed value also fails here. ``call_limit`` sets how many
-    tool calls each signed-in user may make per UTC day (default ``CallLimit()``)."""
+    tool calls each signed-in user may make per UTC day (default ``CallLimit()``).
+    ``outbound_timeout_seconds`` limits how long one tool call waits on public-data APIs in
+    total; past it the call fails with ``OutboundTimeoutError``. Unset, a hosted server uses
+    ``OUTBOUND_TIMEOUT_SECONDS`` (BUI-2337) and the stdio server keeps only each request's own
+    socket timeout."""
     records = store_from_env(output_dir) if store is None else store
     configured_geographies = research_geographies_from_environment()
     hosted = auth is not None or token_verifier is not None
@@ -1059,11 +1158,18 @@ def create_server(
         unknown = sorted(set(wanted) - known)
         if unknown:
             raise ValueError(f"unknown metric IDs: {unknown}")
+        factory = _default_connectors if live_connectors is None else live_connectors
         connectors = tuple(
             connector
-            for connector in live_connectors()
+            for connector in factory()
             if set(connector.supported_metric_ids) & set(wanted)
         )
+        seconds = outbound_timeout_seconds
+        if seconds is None and hosted:
+            seconds = OUTBOUND_TIMEOUT_SECONDS
+        if seconds is not None:
+            deadline = _OutboundDeadline(seconds)
+            connectors = tuple(_BoundedConnector(item, deadline) for item in connectors)
         fetchable = {
             metric for connector in connectors for metric in connector.supported_metric_ids
         }
