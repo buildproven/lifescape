@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Skills over MCP.** The MCP server serves the plugin's skill through the Skills extension
+  (`io.modelcontextprotocol/skills`), so a client sees `lifescape:lifescape` without installing the
+  plugin. It serves the same `skills/lifescape/SKILL.md` file the plugin ships.
+- **Plugin evals.** `evals/` holds a six-case `claude plugin eval` suite with a mocked server, and a
+  manual-only **Plugin evals** workflow.
+- **Review and PR tending rules.** `REVIEW.md` tunes `/code-review` to evidence approval, critical
+  gates, public-data sourcing, and data deletion. `.claude/skills/steward/SKILL.md` tells `/ship`
+  and PR Steward how to test, what to leave alone, and never to merge.
+
 ## 1.2.0 — 2026-11-21
 
 Lifescape is finished and free for everyone under the MIT License, with no paid tier. The README

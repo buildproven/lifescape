@@ -46,6 +46,7 @@ packages = ["src/lifescape"]
 [tool.hatch.build.targets.wheel.force-include]
 "config" = "lifescape/resources/config"
 "data/benchmarks/evidence.csv" = "lifescape/resources/benchmark-evidence.csv"
+"skills" = "lifescape/resources/skills"
 
 [tool.vercel]
 # The FastAPI preset loads this app and sends every path to it unchanged.
