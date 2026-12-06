@@ -265,7 +265,7 @@ def test_bui_2337_req_2_a_slow_outbound_call_returns_a_named_error_under_budget(
     finally:
         release.set()
 
-    assert seconds < 3.0
+    assert seconds < 3.0, response.text
     error = response.json()["error"]
     assert error["code"] == REQUEST_TIMEOUT
     assert error["message"].startswith(
@@ -301,7 +301,9 @@ def test_bui_2337_req_2_a_fast_outbound_failure_is_still_reported_per_town(
     census(refuses)
     response, _ = _fetch_census(tmp_path, [NEW_BERN], outbound=2.0, budget=BUDGET_SECONDS)
 
-    result = response.json()["result"]
+    body = response.json()
+    assert "result" in body, body
+    result = body["result"]
     assert not result.get("isError")
     errors = result["structuredContent"]["errors"]
     assert errors[NEW_BERN] == ["census_acs: census answered 503"]
