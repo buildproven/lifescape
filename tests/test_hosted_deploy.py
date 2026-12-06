@@ -12,6 +12,7 @@ import tomllib
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 from fastapi.testclient import TestClient
@@ -157,6 +158,43 @@ def test_req_deploy_1_oauth_endpoints_reach_the_authorization_server(
     assert "Sign-in refused" in callback.text
     # A path the owner app routes with a method it refuses is its answer, not the site's.
     assert client.get("/token").status_code == 405
+
+
+def test_req_deploy_1_cookieless_callback_says_to_finish_in_the_same_browser(
+    tmp_path: Path, client_for: Any
+) -> None:
+    client = client_for(_env(tmp_path))
+    redirect = "https://claude.ai/api/mcp/auth_callback"
+    registered = client.post(
+        "/register",
+        json={
+            "redirect_uris": [redirect],
+            "token_endpoint_auth_method": "none",
+            "grant_types": ["authorization_code", "refresh_token"],
+            "response_types": ["code"],
+        },
+    )
+    started = client.get(
+        "/authorize",
+        params={
+            "response_type": "code",
+            "client_id": registered.json()["client_id"],
+            "redirect_uri": redirect,
+            "code_challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+            "code_challenge_method": "S256",
+            "state": "x",
+        },
+        follow_redirects=False,
+    )
+    assert started.status_code in (302, 307), started.text
+    state = parse_qs(urlparse(started.headers["location"]).query)["state"][0]
+
+    client.cookies.clear()
+    callback = client.get("/oauth/github/callback", params={"state": state, "code": "x"})
+
+    assert callback.status_code == 400
+    assert "same browser" in callback.text
+    assert "claude.ai" in callback.text
 
 
 def test_req_deploy_1_owner_paths_are_exactly_the_owner_app_routes(tmp_path: Path) -> None:

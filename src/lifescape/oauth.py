@@ -713,7 +713,9 @@ class OwnerAuthorizationServer(
         cookie = request.cookies.get(BINDING_COOKIE, "")
         if not hmac.compare_digest(cookie.encode(), _binding(sealed).encode()):
             return self._refuse(
-                400, "The sign-in did not start in this browser. Start again from your chat app."
+                400,
+                "The sign-in did not start in this browser. Start it again from claude.ai and "
+                "finish it in the same browser, without switching apps or windows.",
             )
         code = params.get("code", "")
         if "error" in params or not code:
