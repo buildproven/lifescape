@@ -285,7 +285,7 @@ def test_bui_2337_req_2_outbound_calls_share_one_deadline_per_tool_call(
 
     census(slow)
     places = [NEW_BERN, LAKE_GENEVA, ASHEVILLE, BOULDER]
-    response, _ = _fetch_census(tmp_path, places, outbound=0.5, budget=3.0)
+    response, _ = _fetch_census(tmp_path, places, outbound=0.5, budget=BUDGET_SECONDS)
 
     assert response.json()["error"]["data"]["call"] == "census_acs"
 
