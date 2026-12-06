@@ -38,7 +38,7 @@ from lifescape.mcp_http import (
     _hosted_store,
     create_http_app,
 )
-from lifescape.mcp_server import OUTBOUND_TIMEOUT_SECONDS, CallLimit
+from lifescape.mcp_server import OUTBOUND_TIMEOUT_SECONDS, CallLimit, _OutboundDeadline
 from lifescape.store import DATABASE_URL_ENV, STORE_ENV
 from lifescape.web import create_app
 
@@ -484,3 +484,12 @@ def test_bui_2337_req_1_the_request_budget_default_is_read_at_each_request(
 
     assert seconds < 3.0
     assert response.json()["error"]["code"] == REQUEST_TIMEOUT
+
+
+def test_bui_2337_req_2_the_outbound_deadline_starts_at_the_first_outbound_call() -> None:
+    """Local work before the first outbound call (a cold catalog load) does not use up the
+    APIs' time: on a slow cold start the deadline had expired before Census was asked."""
+    deadline = _OutboundDeadline(0.2)
+    time.sleep(0.3)
+
+    assert deadline.call("census_acs", lambda: "answered") == "answered"

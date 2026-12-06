@@ -204,11 +204,15 @@ class OutboundTimeoutError(MCPError):
 
 
 class _OutboundDeadline:
-    """One time limit that every outbound call of one tool call shares."""
+    """One time limit that every outbound call of one tool call shares.
+
+    The clock starts at the first outbound call, so local work before it (loading the
+    catalog on a cold start) never uses up the time the public-data APIs get.
+    """
 
     def __init__(self, seconds: float) -> None:
         self.seconds = seconds
-        self._ends = time.monotonic() + seconds
+        self._ends: float | None = None
 
     def call[T](self, name: str, work: Callable[[], T]) -> T:
         """Run ``work`` (an outbound call named ``name``) and give its result or its exception.
@@ -226,6 +230,8 @@ class _OutboundDeadline:
             except BaseException as exc:  # handed to the caller's thread, raised there
                 failures.append(exc)
 
+        if self._ends is None:
+            self._ends = time.monotonic() + self.seconds
         remaining = self._ends - time.monotonic()
         if remaining <= 0:
             raise OutboundTimeoutError(name, self.seconds)
