@@ -130,6 +130,15 @@ def _run[T](body: Callable[[], Awaitable[T]]) -> T:
     return anyio.run(body)
 
 
+async def _warm(client: httpx2.AsyncClient) -> None:
+    """Load the place catalog with one untimed call, so a timed outbound test measures the
+    outbound path only; the cold start has its own budget test (req 1)."""
+    response = await client.post(
+        "/api/mcp", json=_call("find_place", {"query": "New Bern"}, request_id=1), headers=VERSION
+    )
+    assert "result" in response.json(), response.text
+
+
 def test_bui_2337_req_1_cold_start_answers_each_request_under_budget(tmp_path: Path) -> None:
     async def main() -> list[tuple[str, httpx2.Response, float]]:
         async with _cold_site(tmp_path) as client:
@@ -239,6 +248,7 @@ def _fetch_census(
 ) -> tuple[httpx2.Response, float]:
     async def main() -> tuple[httpx2.Response, float]:
         async with _cold_site(tmp_path, outbound_timeout_seconds=outbound) as client:
+            await _warm(client)
             arguments = {"place_ids": places, "metric_ids": [CENSUS_METRIC]}
             return await _timed(
                 client.post(
@@ -422,6 +432,7 @@ def _slow_source_call(app: Starlette) -> tuple[httpx2.Response, float]:
                 transport=httpx2.ASGITransport(app=app), base_url=HOSTED_ORIGIN, headers=headers
             ) as client,
         ):
+            await _warm(client)
             return await _timed(
                 client.post(
                     "/api/mcp", json=_call("fetch_live_evidence", arguments), headers=VERSION
