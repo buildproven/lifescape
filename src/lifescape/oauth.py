@@ -9,7 +9,12 @@ Port of retire-runway BUI-1857.
 
 The MCP SDK handlers serve ``/authorize`` and ``/token`` (they check PKCE S256, the client, the
 redirect, and the code's client and expiry). This module adds the server metadata, dynamic
-client registration at ``/register``, and the GitHub callback.
+client registration at ``/register``, the GitHub callback, and Client ID Metadata Documents
+(CIMD, BUI-2361): a client ID that is an ``https`` URL names a JSON document that lists the
+client's redirects. ``/authorize`` fetches it and accepts only a redirect it lists (and that
+``/register`` would allow); ``/token`` treats the URL as a public client, proven by the signed
+code or refresh token and PKCE, so it does not fetch the document again. MCP 2026-07-28
+deprecates dynamic registration for CIMD; ``/register`` stays for the deprecation window.
 
 The server keeps no database, so any replica can serve any request. The client ID, the
 sign-in state, the authorization code, the refresh token and the access token are each a JWT
@@ -22,14 +27,18 @@ process, for a server that runs as one process.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import hmac
 import html
+import ipaddress
+import json
 import re
 import secrets
 import time
 from collections.abc import Mapping
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 from urllib.parse import parse_qs, urlencode, urlsplit
@@ -115,6 +124,11 @@ MAX_CLIENT_STATE = 512
 # Claude waits about ten seconds for each endpoint; each GitHub call gets under half of that.
 GITHUB_TIMEOUT_SECONDS = 4.0
 BINDING_COOKIE = "lifescape_oauth_binding"
+# Client ID Metadata Documents (MCP 2026-07-28 client registration, BUI-2361): the whole fetch,
+# redirects included, gets this long, and a document may be this large.
+CIMD_TIMEOUT_SECONDS = 5.0
+CIMD_MAX_BYTES = 64 * 1024
+CIMD_MAX_REDIRECTS = 3
 
 # GitHub login: alphanumerics and single inner hyphens, up to 39 characters.
 GITHUB_LOGIN_PATTERN = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$")
@@ -277,6 +291,120 @@ class OwnerClient(OAuthClientInformationFull):
         return super().validate_redirect_uri(redirect_uri)
 
 
+# ------------------------------------------------ client ID metadata documents
+
+
+class ClientMetadataError(Exception):
+    """A Client ID Metadata Document, or the redirect asked for, is refused."""
+
+    def __init__(self, error: Literal["invalid_client", "invalid_request"], message: str) -> None:
+        super().__init__(message)
+        self.error = error
+        self.message = message
+
+
+# The client ``/authorize`` verified from its metadata document, for the SDK handler it calls.
+_VERIFIED_CLIENT: ContextVar[OwnerClient | None] = ContextVar(
+    "lifescape_verified_metadata_client", default=None
+)
+
+
+def _public_host(host: str) -> bool:
+    """A DNS name outside this network: no IP literal, no ``localhost``, no single label."""
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    else:
+        return False
+    return "." in host and host != "localhost" and not host.endswith((".localhost", "."))
+
+
+def _https_url(value: str) -> bool:
+    """An ``https`` URL on a public host and a usable port, with no user, password or
+    fragment."""
+    parts = urlsplit(value)
+    try:
+        port = parts.port
+    except ValueError:
+        return False
+    return (
+        parts.scheme == "https"
+        and port != 0
+        and _public_host(parts.hostname or "")
+        and "#" not in value
+        and parts.username is None
+        and parts.password is None
+    )
+
+
+def cimd_client_id(value: str) -> bool:
+    """Whether a client ID is a Client ID Metadata Document URL: ``https``, a public host, and a
+    path without ``.`` or ``..`` segments (draft-ietf-oauth-client-id-metadata-document §3)."""
+    path = urlsplit(value).path
+    segments = path.split("/")
+    return (
+        _https_url(value) and path not in ("", "/") and "." not in segments and ".." not in segments
+    )
+
+
+def _listed_redirect(requested: str, listed: list[str]) -> bool:
+    """``requested`` is in ``listed`` exactly, or both are loopback callbacks on one host
+    (any port, RFC 8252 §7.3, as ``OwnerClient`` matches them)."""
+    if requested in listed:
+        return True
+    loopback = _loopback_redirect(requested)
+    return loopback is not None and any(
+        entry is not None and entry[0] == loopback[0]
+        for entry in (_loopback_redirect(uri) for uri in listed)
+    )
+
+
+async def _read_capped(response: httpx2.Response) -> bytes:
+    declared = response.headers.get("content-length", "")
+    if declared.isdigit() and int(declared) > CIMD_MAX_BYTES:
+        raise ClientMetadataError("invalid_client", "the client metadata document is too large")
+    body = bytearray()
+    async for chunk in response.aiter_bytes():
+        body.extend(chunk)
+        if len(body) > CIMD_MAX_BYTES:
+            raise ClientMetadataError("invalid_client", "the client metadata document is too large")
+    return bytes(body)
+
+
+def _metadata_redirects(client_id: str, document: object) -> tuple[str, list[str]]:
+    """The client name and the listed redirects this server allows, from a valid document."""
+    if not isinstance(document, dict):
+        raise ClientMetadataError("invalid_client", "the client metadata is not a JSON object")
+    if document.get("client_id") != client_id:
+        raise ClientMetadataError(
+            "invalid_client", "the client metadata document's client_id is not its URL"
+        )
+    name = document.get("client_name")
+    if not isinstance(name, str) or not name:
+        raise ClientMetadataError("invalid_client", "the client metadata has no client_name")
+    redirects = document.get("redirect_uris")
+    if (
+        not isinstance(redirects, list)
+        or not redirects
+        or not all(isinstance(uri, str) for uri in redirects)
+    ):
+        raise ClientMetadataError(
+            "invalid_client", "the client metadata's redirect_uris is not a list of URLs"
+        )
+    if document.get("token_endpoint_auth_method", "none") != "none":
+        raise ClientMetadataError(
+            "invalid_client", "token_endpoint_auth_method must be none (a public client)"
+        )
+    # A document cannot widen the redirects ``/register`` allows: it is hosted by its client.
+    allowed = [uri for uri in redirects if allowed_redirect(uri)]
+    if not allowed:
+        raise ClientMetadataError(
+            "invalid_client", "the client metadata lists no redirect this server allows"
+        )
+    return name[:100], allowed
+
+
 # ------------------------------------------------------------- signed claims
 
 
@@ -394,11 +522,13 @@ class OwnerAuthorizationServer(
         resource: str,
         grants: GrantLedger | None = None,
         github_transport: httpx2.AsyncBaseTransport | None = None,
+        metadata_transport: httpx2.AsyncBaseTransport | None = None,
     ) -> None:
         self._settings = settings
         self._issuer = issuer
         self._resource = resource
         self._github_transport = github_transport
+        self._metadata_transport = metadata_transport
         self._spent: GrantLedger = SpentGrants() if grants is None else grants
         self._callback_url = f"{issuer}{GITHUB_CALLBACK_PATH}"
         self._authorize_handler = AuthorizationHandler(self)
@@ -414,6 +544,7 @@ class OwnerAuthorizationServer(
                 "grant_types_supported": list(GRANT_TYPES),
                 "token_endpoint_auth_methods_supported": list(AUTH_METHODS),
                 "code_challenge_methods_supported": ["S256"],
+                "client_id_metadata_document_supported": True,
             }
         )
 
@@ -497,7 +628,32 @@ class OwnerAuthorizationServer(
             }
         )
 
+    def _metadata_client(
+        self, client_id: str, redirects: list[str] | None, name: str | None = None
+    ) -> OwnerClient:
+        """A public client for a metadata document URL (CIMD), with the verified redirects."""
+        return OwnerClient.model_validate(
+            {
+                "client_id": client_id,
+                "client_name": name,
+                "client_secret": None,
+                "redirect_uris": redirects,
+                "token_endpoint_auth_method": "none",
+                "grant_types": list(GRANT_TYPES),
+                "response_types": ["code"],
+                "scope": SCOPE,
+            }
+        )
+
     async def get_client(self, client_id: str) -> OAuthClientInformationFull | None:
+        if cimd_client_id(client_id):
+            # ``authorize_endpoint`` verified the document for this request. Elsewhere (the
+            # token endpoint) the client is public and has no redirects: a code or refresh
+            # token signed for this client ID, and PKCE, prove it.
+            verified = _VERIFIED_CLIENT.get()
+            if verified is not None and verified.client_id == client_id:
+                return verified
+            return self._metadata_client(client_id, None)
         # The signature proves ``register`` checked these redirects and the auth method.
         claims = self._open("client", client_id, _ClientClaims)
         return None if claims is None else self._client(client_id, claims)
@@ -686,8 +842,27 @@ class OwnerAuthorizationServer(
         )
 
     async def authorize_endpoint(self, request: Request) -> Response:
-        """The SDK authorization handler, plus the cookie that binds sign-in to this browser."""
-        response = await self._authorize_handler.handle(request)
+        """The SDK authorization handler, plus the cookie that binds sign-in to this browser.
+
+        A client ID that is a metadata document URL is verified first (``_verify_metadata``);
+        a refusal is an error page, never a redirect to the URI the request named.
+        """
+        params = request.query_params if request.method == "GET" else await request.form()
+        client_id = params.get("client_id")
+        verified: OwnerClient | None = None
+        if isinstance(client_id, str) and cimd_client_id(client_id):
+            redirect = params.get("redirect_uri")
+            try:
+                verified = await self._verify_metadata(
+                    client_id, redirect if isinstance(redirect, str) else None
+                )
+            except ClientMetadataError as error:
+                return _error_page(400, "Sign-in refused", f"{error.error}: {error.message}.")
+        reset = _VERIFIED_CLIENT.set(verified)
+        try:
+            response = await self._authorize_handler.handle(request)
+        finally:
+            _VERIFIED_CLIENT.reset(reset)
         location = response.headers.get("location", "")
         if response.status_code == 302 and location.startswith(f"{GITHUB_AUTHORIZE_URL}?"):
             state = parse_qs(urlsplit(location).query)["state"][0]
@@ -701,6 +876,71 @@ class OwnerAuthorizationServer(
                 samesite="lax",
             )
         return response
+
+    async def _verify_metadata(self, client_id: str, redirect: str | None) -> OwnerClient:
+        """The client a metadata document describes, when it lists ``redirect`` (or, with no
+        ``redirect``, the SDK picks its only one); ``ClientMetadataError`` otherwise."""
+        name, redirects = _metadata_redirects(client_id, await self._fetch_metadata(client_id))
+        if redirect is not None and not (
+            allowed_redirect(redirect) and _listed_redirect(redirect, redirects)
+        ):
+            raise ClientMetadataError(
+                "invalid_request", "redirect_uri is not listed in the client metadata document"
+            )
+        return self._metadata_client(client_id, redirects, name)
+
+    async def _fetch_metadata(self, client_id: str) -> object:
+        """The JSON at ``client_id``: HTTPS only, every redirect too, within the time and size
+        limits (``CIMD_*``)."""
+        url = client_id
+        try:
+            async with (
+                asyncio.timeout(CIMD_TIMEOUT_SECONDS),
+                httpx2.AsyncClient(
+                    transport=self._metadata_transport,
+                    timeout=CIMD_TIMEOUT_SECONDS,
+                    follow_redirects=False,
+                ) as client,
+            ):
+                for _ in range(CIMD_MAX_REDIRECTS + 1):
+                    async with client.stream(
+                        "GET", url, headers={"Accept": "application/json"}
+                    ) as response:
+                        if response.is_redirect:
+                            url = str(response.url.join(response.headers["location"]))
+                            if not _https_url(url):
+                                raise ClientMetadataError(
+                                    "invalid_client",
+                                    "the client metadata document redirects to a URL that is "
+                                    "not HTTPS on a public host",
+                                )
+                            continue
+                        if response.status_code != 200:
+                            raise ClientMetadataError(
+                                "invalid_client",
+                                f"the client metadata document answered {response.status_code}",
+                            )
+                        body = await _read_capped(response)
+                        break
+                else:
+                    raise ClientMetadataError(
+                        "invalid_client", "the client metadata document redirects too many times"
+                    )
+        except (TimeoutError, httpx2.TimeoutException) as error:
+            raise ClientMetadataError(
+                "invalid_client", "the client metadata document did not answer in time"
+            ) from error
+        except (httpx2.HTTPError, httpx2.InvalidURL) as error:
+            raise ClientMetadataError(
+                "invalid_client",
+                f"the client metadata document could not be read: {type(error).__name__}",
+            ) from error
+        try:
+            return json.loads(body)
+        except ValueError as error:
+            raise ClientMetadataError(
+                "invalid_client", "the client metadata document is not JSON"
+            ) from error
 
     async def github_callback(self, request: Request) -> Response:
         """Finish sign-in: the owner's GitHub login, or with signup open any GitHub login,
