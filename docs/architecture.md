@@ -75,6 +75,29 @@ and keep their rules: preferences discover, gates eliminate, weights rank, evide
   with a name it validates the arguments against that tool's current schema and calls it. The
   server instructions tell the agent to call it first and never to ask for a new chat.
 
+### Hosted sign-in (OAuth)
+
+The hosted endpoint (`src/lifescape/mcp_http.py`) is its own OAuth 2.1 authorization server
+(`src/lifescape/oauth.py`); sign-in is delegated to GitHub. A client gets a client ID in one of
+two ways:
+
+- **Client ID Metadata Document (CIMD, BUI-2361).** The server metadata advertises
+  `client_id_metadata_document_supported: true` and the `none` token auth method, so claude.ai
+  uses CIMD (MCP 2026-07-28 client registration). The client ID is an `https` URL with a path on a
+  host name (not an IP address, `localhost`, or a single label). `/authorize` fetches it (HTTPS
+  only, every redirect too, at most 3 redirects, 5 s in total, 64 KB at most). Each fetch resolves
+  the host, refuses it unless every address is public (not private, loopback, link-local, shared
+  or multicast), and connects to the checked address with TLS verified against the host name, so
+  DNS rebinding cannot reach this network. It requires the document's `client_id` to equal the URL, a
+  `client_name`, `redirect_uris`, and the `none` auth method, and accepts only a `redirect_uri`
+  the document lists exactly (a loopback callback matches whatever its port). The document cannot
+  widen the redirects `/register` allows (Claude's, ChatGPT's, loopback). A refusal is an HTML
+  page with `invalid_client` or `invalid_request`, never a redirect. `/token` treats the URL as
+  a public client: the signed code or refresh token, bound to that client ID, and PKCE S256
+  prove it, so the document is not fetched again.
+- **Dynamic Client Registration** at `/register` (RFC 7591), deprecated by MCP 2026-07-28 and
+  kept for the deprecation window (at least 12 months). The client ID is the signed registration.
+
 ## Experimental AI-assisted discovery boundary
 
 The retained experimental API may send a `SearchBrief` to an opt-in discovery provider and
