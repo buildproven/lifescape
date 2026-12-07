@@ -14,7 +14,9 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import ipaddress
 import json
+import socket
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -25,6 +27,7 @@ import httpx2
 import pytest
 from starlette.applications import Starlette
 
+from lifescape import oauth
 from lifescape.oauth import (
     CIMD_MAX_BYTES,
     GITHUB_CALLBACK_PATH,
@@ -34,6 +37,7 @@ from lifescape.oauth import (
     SIGNING_KEY_ENV,
     OAuthSettings,
     OwnerAuthorizationServer,
+    PublicAddressTransport,
     cimd_client_id,
 )
 
@@ -471,3 +475,164 @@ def test_req_cimd_4_get_client_for_an_unverified_url_has_no_redirects() -> None:
     assert client.client_secret is None
     assert client.redirect_uris is None
     assert set(client.grant_types) == {"authorization_code", "refresh_token"}
+
+
+# ------------------------------------------- REQ-CIMD-3 review: parse depth and SSRF
+
+
+def test_req_cimd_3_deeply_nested_document_is_refused_without_a_redirect() -> None:
+    """Nesting past the JSON parser's limit raises RecursionError, inside the size cap."""
+    nested = b"[" * 40000
+    assert len(nested) <= CIMD_MAX_BYTES
+    web = Web(document=lambda request: httpx2.Response(200, content=nested))
+
+    async def body(client: httpx2.AsyncClient) -> httpx2.Response:
+        return await _authorize(client)
+
+    _refused(_run(_app(web), body), "invalid_client")
+
+
+PUBLIC_V4 = "93.184.215.14"
+PUBLIC_V6 = "2606:2800:21f:cb07:6820:80da:af6b:8b2c"
+
+
+def _resolver(table: Mapping[str, list[str]]) -> Callable[[str, int], Awaitable[list[str]]]:
+    async def resolve(host: str, port: int) -> list[str]:
+        assert port == 443
+        if host not in table:
+            raise socket.gaierror(socket.EAI_NONAME, "not known")
+        return table[host]
+
+    return resolve
+
+
+def _guarded_app(web: Web, table: Mapping[str, list[str]]) -> Starlette:
+    server = OwnerAuthorizationServer(
+        OAuthSettings.from_env(ENV),
+        issuer=BASE,
+        resource=BASE,
+        github_transport=web.transport(),
+        metadata_transport=PublicAddressTransport(web.transport(), _resolver(table)),
+    )
+    return Starlette(routes=server.routes())
+
+
+@pytest.mark.parametrize(
+    "addresses",
+    [
+        ["10.0.0.1"],
+        ["127.0.0.1"],
+        ["169.254.169.254"],
+        ["192.168.1.10"],
+        ["100.64.0.1"],
+        ["0.0.0.0"],
+        ["::1"],
+        ["fe80::1"],
+        ["fd00::1"],
+        ["::ffff:10.0.0.1"],
+        ["224.0.0.1"],
+        [PUBLIC_V4, "10.0.0.1"],
+        [],
+    ],
+    ids=[
+        "private-10",
+        "loopback",
+        "link-local-metadata",
+        "private-192",
+        "shared-cgnat",
+        "unspecified",
+        "loopback-v6",
+        "link-local-v6",
+        "unique-local-v6",
+        "mapped-private",
+        "multicast",
+        "one-private-of-two",
+        "no-address",
+    ],
+)
+def test_req_cimd_3_host_resolving_to_a_non_public_address_is_refused_before_connecting(
+    addresses: list[str],
+) -> None:
+    web = Web()
+
+    async def body(client: httpx2.AsyncClient) -> httpx2.Response:
+        return await _authorize(client)
+
+    response = _run(_guarded_app(web, {"claude.example": addresses}), body)
+    _refused(response, "invalid_client")
+    assert "not public" in response.text
+    assert web.seen == []
+
+
+def test_req_cimd_3_host_that_does_not_resolve_is_refused() -> None:
+    web = Web()
+
+    async def body(client: httpx2.AsyncClient) -> httpx2.Response:
+        return await _authorize(client)
+
+    _refused(_run(_guarded_app(web, {}), body), "invalid_client")
+    assert web.seen == []
+
+
+def test_req_cimd_3_redirect_to_a_host_resolving_privately_is_refused() -> None:
+    moved = "https://internal.claude.example/client.json"
+
+    def document(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(301, headers={"location": moved})
+
+    web = Web(document=document)
+    table = {"claude.example": [PUBLIC_V4], "internal.claude.example": ["10.1.2.3"]}
+
+    async def body(client: httpx2.AsyncClient) -> httpx2.Response:
+        return await _authorize(client)
+
+    _refused(_run(_guarded_app(web, table), body), "invalid_client")
+    assert len(web.seen) == 1
+
+
+@pytest.mark.parametrize("address", [PUBLIC_V4, PUBLIC_V6])
+def test_req_cimd_2_fetch_connects_to_the_checked_address_with_the_host_name(
+    address: str,
+) -> None:
+    web = Web()
+
+    async def body(client: httpx2.AsyncClient) -> httpx2.Response:
+        return await _authorize(client)
+
+    response = _run(_guarded_app(web, {"claude.example": [address]}), body)
+    assert response.status_code == 302, response.text
+    assert response.headers["location"].startswith("https://github.com/login/oauth/authorize?")
+    [request] = web.seen
+    assert request.url.host == address
+    assert request.url.path == "/oauth/mcp-client-metadata"
+    assert request.headers["host"] == "claude.example"
+    assert request.extensions["sni_hostname"] == "claude.example"
+
+
+def test_req_cimd_3_default_fetch_checks_the_resolved_address(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without an injected transport the server still refuses a private address."""
+    resolved: list[str] = []
+
+    async def private(host: str, port: int) -> list[str]:
+        resolved.append(host)
+        return ["10.0.0.1"]
+
+    monkeypatch.setattr(oauth, "_resolve", private)
+    server = OwnerAuthorizationServer(OAuthSettings.from_env(ENV), issuer=BASE, resource=BASE)
+
+    async def body(client: httpx2.AsyncClient) -> httpx2.Response:
+        return await _authorize(client)
+
+    _refused(_run(Starlette(routes=server.routes()), body), "invalid_client")
+    assert resolved == ["claude.example"]
+
+
+def test_req_cimd_3_resolve_returns_every_address_of_a_host() -> None:
+    async def lookup() -> list[str]:
+        return await oauth._resolve("localhost", 443)
+
+    addresses = anyio.run(lookup)
+    assert addresses
+    assert all(ipaddress.ip_address(address).is_loopback for address in addresses)

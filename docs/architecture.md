@@ -84,8 +84,11 @@ two ways:
 - **Client ID Metadata Document (CIMD, BUI-2361).** The server metadata advertises
   `client_id_metadata_document_supported: true` and the `none` token auth method, so claude.ai
   uses CIMD (MCP 2026-07-28 client registration). The client ID is an `https` URL with a path on a
-  public host name. `/authorize` fetches it (HTTPS only, every redirect too, at most 3 redirects,
-  5 s in total, 64 KB at most), requires the document's `client_id` to equal the URL, a
+  host name (not an IP address, `localhost`, or a single label). `/authorize` fetches it (HTTPS
+  only, every redirect too, at most 3 redirects, 5 s in total, 64 KB at most). Each fetch resolves
+  the host, refuses it unless every address is public (not private, loopback, link-local, shared
+  or multicast), and connects to the checked address with TLS verified against the host name, so
+  DNS rebinding cannot reach this network. It requires the document's `client_id` to equal the URL, a
   `client_name`, `redirect_uris`, and the `none` auth method, and accepts only a `redirect_uri`
   the document lists exactly (a loopback callback matches whatever its port). The document cannot
   widen the redirects `/register` allows (Claude's, ChatGPT's, loopback). A refusal is an HTML

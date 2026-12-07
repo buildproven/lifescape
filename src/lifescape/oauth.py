@@ -36,8 +36,9 @@ import ipaddress
 import json
 import re
 import secrets
+import socket
 import time
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
@@ -310,7 +311,8 @@ _VERIFIED_CLIENT: ContextVar[OwnerClient | None] = ContextVar(
 
 
 def _public_host(host: str) -> bool:
-    """A DNS name outside this network: no IP literal, no ``localhost``, no single label."""
+    """A DNS name that is not local by its text: no IP literal, no ``localhost``, no single
+    label. ``PublicAddressTransport`` checks the addresses it resolves to."""
     try:
         ipaddress.ip_address(host)
     except ValueError:
@@ -318,6 +320,64 @@ def _public_host(host: str) -> bool:
     else:
         return False
     return "." in host and host != "localhost" and not host.endswith((".localhost", "."))
+
+
+def _global_address(value: str) -> bool:
+    """An address on the public internet: not private, loopback, link-local, reserved or
+    shared, and not an IPv4-mapped IPv6 form of one."""
+    address = ipaddress.ip_address(value)
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+        address = address.ipv4_mapped
+    return address.is_global and not address.is_multicast
+
+
+Resolver = Callable[[str, int], Awaitable[list[str]]]
+
+
+async def _resolve(host: str, port: int) -> list[str]:
+    """Every address ``host`` resolves to, for a TCP connection on ``port``."""
+    infos = await asyncio.get_running_loop().getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    return [str(info[4][0]) for info in infos]
+
+
+class PublicAddressTransport(httpx2.AsyncBaseTransport):
+    """Fetches only from public addresses, so a client ID cannot reach this network (SSRF).
+
+    It resolves the host once, refuses it unless every address is global, and connects to the
+    checked address, so a second lookup (DNS rebinding) cannot change it. The ``Host`` header
+    and the TLS server name stay the host name, so the certificate is checked against it.
+    """
+
+    def __init__(
+        self, inner: httpx2.AsyncBaseTransport | None = None, resolve: Resolver | None = None
+    ) -> None:
+        self._inner = httpx2.AsyncHTTPTransport() if inner is None else inner
+        self._resolve = _resolve if resolve is None else resolve
+
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+        host = request.url.host
+        try:
+            addresses = await self._resolve(host, request.url.port or 443)
+        except OSError as error:
+            raise ClientMetadataError(
+                "invalid_client", "the client metadata host does not resolve"
+            ) from error
+        if not addresses or not all(_global_address(address) for address in addresses):
+            raise ClientMetadataError(
+                "invalid_client",
+                "the client metadata host resolves to an address that is not public",
+            )
+        pinned = httpx2.Request(
+            request.method,
+            request.url.copy_with(host=addresses[0]),
+            headers=request.headers,
+            stream=request.stream,
+            extensions={**request.extensions, "sni_hostname": host},
+        )
+        return await self._inner.handle_async_request(pinned)
+
+    async def aclose(self) -> None:
+        await self._inner.aclose()
 
 
 def _https_url(value: str) -> bool:
@@ -528,6 +588,7 @@ class OwnerAuthorizationServer(
         self._issuer = issuer
         self._resource = resource
         self._github_transport = github_transport
+        # Unset, each metadata document fetch gets a ``PublicAddressTransport``; tests replace it.
         self._metadata_transport = metadata_transport
         self._spent: GrantLedger = SpentGrants() if grants is None else grants
         self._callback_url = f"{issuer}{GITHUB_CALLBACK_PATH}"
@@ -897,7 +958,11 @@ class OwnerAuthorizationServer(
             async with (
                 asyncio.timeout(CIMD_TIMEOUT_SECONDS),
                 httpx2.AsyncClient(
-                    transport=self._metadata_transport,
+                    transport=(
+                        PublicAddressTransport()
+                        if self._metadata_transport is None
+                        else self._metadata_transport
+                    ),
                     timeout=CIMD_TIMEOUT_SECONDS,
                     follow_redirects=False,
                 ) as client,
@@ -937,9 +1002,10 @@ class OwnerAuthorizationServer(
             ) from error
         try:
             return json.loads(body)
-        except ValueError as error:
+        except (ValueError, RecursionError) as error:
+            # RecursionError: nesting deeper than the parser's limit, within the size cap.
             raise ClientMetadataError(
-                "invalid_client", "the client metadata document is not JSON"
+                "invalid_client", "the client metadata document is not usable JSON"
             ) from error
 
     async def github_callback(self, request: Request) -> Response:
