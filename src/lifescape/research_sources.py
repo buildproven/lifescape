@@ -80,7 +80,10 @@ class ConnectorEvidenceProvider:
         connectors: tuple[Connector, ...] | None = None,
         geographies: Mapping[str, Mapping[str, str]] | None = None,
     ) -> None:
-        self._connectors = connectors or (CensusAcsConnector(), NoaaGsoyConnector())
+        # Only an unset value selects the live connectors; an explicit ``()`` fetches nothing.
+        self._connectors = (
+            (CensusAcsConnector(), NoaaGsoyConnector()) if connectors is None else connectors
+        )
         self._geographies = {
             place_id: dict(values) for place_id, values in (geographies or {}).items()
         }
