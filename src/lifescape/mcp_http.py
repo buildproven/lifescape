@@ -27,6 +27,9 @@ Every ``/api/mcp`` request ends well inside the 30 s function limit (BUI-2337):
 
 - A signed-in GET answers 405 (``Allow: POST``): the server is stateless, so a standalone SSE
   stream would carry nothing and stay open until the platform killed the function.
+- A signed-in ``subscriptions/listen`` request answers a JSON-RPC "method not found" error at
+  once (BUI-2363): the server sends no notifications, so a listen stream would carry nothing and
+  stay open until the budget cut it, leaving the ASGI response unfinished.
 - A request answers within ``REQUEST_BUDGET_SECONDS``; past it, a JSON-RPC error names the
   method (and tool). A tool's public-data requests stop sooner, at
   ``lifescape.mcp_server.OUTBOUND_TIMEOUT_SECONDS``, with an error that names the API.
@@ -52,7 +55,8 @@ from mcp.server.auth.middleware.bearer_auth import RequireAuthMiddleware
 from mcp.server.auth.provider import TokenVerifier
 from mcp.server.auth.settings import AuthSettings
 from mcp.server.transport_security import TransportSecuritySettings
-from mcp_types import INVALID_REQUEST, REQUEST_TIMEOUT
+from mcp.shared.inbound import ERROR_CODE_HTTP_STATUS
+from mcp_types import INVALID_REQUEST, METHOD_NOT_FOUND, REQUEST_TIMEOUT
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
 from starlette.applications import Starlette
@@ -122,6 +126,10 @@ POSTGRES_BACKENDS = frozenset({"postgres", "postgresql"})
 MAX_NAMED_BODY_BYTES = 1024 * 1024
 # A client-sent method or tool name is logged only when it looks like one.
 LOGGABLE_NAME = re.compile(r"[A-Za-z0-9_./-]{1,64}")
+# The JSON-RPC method whose answer is a notification stream; the stateless server refuses it.
+LISTEN_METHOD = "subscriptions/listen"
+# The ASGI scope key that carries a request's ``_RpcCall`` from the guard to the stream refusal.
+RPC_CALL_SCOPE_KEY = "lifescape.mcp_call"
 
 
 class HttpConfigError(ValueError):
@@ -296,7 +304,7 @@ class HostedRequestGuard:
                     body, complete = await _read_body(receive, MAX_NAMED_BODY_BYTES)
                     call = _rpc_call(body) if complete else _RpcCall("oversized")
                     downstream = _replay(body, complete, receive)
-                await self.app(scope, downstream, tracked)
+                await self.app({**scope, RPC_CALL_SCOPE_KEY: call}, downstream, tracked)
             if budget.cancelled_caught and status is None:
                 await self._overdue(call, seconds)(scope, receive, tracked)
         except Exception:
@@ -323,12 +331,43 @@ class HostedRequestGuard:
         return JSONResponse({"jsonrpc": "2.0", "id": call.request_id, "error": error})
 
 
-def _no_standalone_stream(app: ASGIApp) -> ASGIApp:
-    """``app`` with GET refused: a stateless server has nothing to send on a standalone SSE
-    stream, so it would only stay open until the function limit (BUI-2337). The Streamable
-    HTTP transport lets a server answer 405 instead."""
+def _listen_refusal(request_id: str | int) -> Response:
+    """The answer to ``subscriptions/listen`` (BUI-2363): "method not found", with the HTTP
+    status the Streamable HTTP transport gives that code, as the MCP SDK answers a server that
+    does not serve the method. It is one complete JSON body, so no stream opens."""
+    error = {
+        "code": METHOD_NOT_FOUND,
+        "message": (
+            f"Method not found: {LISTEN_METHOD}. This server is stateless and sends no "
+            "notifications, so there is nothing to listen for"
+        ),
+    }
+    return JSONResponse(
+        {"jsonrpc": "2.0", "id": request_id, "error": error},
+        status_code=ERROR_CODE_HTTP_STATUS[METHOD_NOT_FOUND],
+    )
 
-    async def refuse_get(scope: Scope, receive: Receive, send: Send) -> None:
+
+def _no_streams(app: ASGIApp) -> ASGIApp:
+    """``app`` with the requests that open a stream refused at once: a stateless server has
+    nothing to send on one, so it would only stay open until the budget cut it.
+
+    - GET (a standalone SSE stream, BUI-2337) answers 405: the Streamable HTTP transport lets a
+      server refuse it.
+    - A ``subscriptions/listen`` request (BUI-2363) answers ``_listen_refusal``. Its method and
+      id come from the ``_RpcCall`` that ``HostedRequestGuard`` put in the scope; one without an
+      id is not a request, so the transport answers it.
+    """
+
+    async def refuse_streams(scope: Scope, receive: Receive, send: Send) -> None:
+        call = scope.get(RPC_CALL_SCOPE_KEY)
+        if (
+            isinstance(call, _RpcCall)
+            and call.method == LISTEN_METHOD
+            and call.request_id is not None
+        ):
+            await _listen_refusal(call.request_id)(scope, receive, send)
+            return
         if scope["type"] == "http" and scope["method"] == "GET":
             error = {
                 "code": INVALID_REQUEST,
@@ -346,17 +385,18 @@ def _no_standalone_stream(app: ASGIApp) -> ASGIApp:
             return
         await app(scope, receive, send)
 
-    return refuse_get
+    return refuse_streams
 
 
 def _guard_mcp_route(app: Starlette, budget_seconds: float | None) -> None:
-    """Refuse a signed-in GET after the auth check, and hold every request to the budget."""
+    """Refuse a signed-in stream request after the auth check, and hold every request to the
+    budget."""
     routes = [item for item in app.routes if isinstance(item, Route) and item.path == MCP_PATH]
     require_auth = routes[0].app if len(routes) == 1 else None
     if not isinstance(require_auth, RequireAuthMiddleware):
         raise TypeError(f"{MCP_PATH} is not one route behind the bearer-token check")
     route = routes[0]
-    require_auth.app = _no_standalone_stream(require_auth.app)
+    require_auth.app = _no_streams(require_auth.app)
     route.app = HostedRequestGuard(require_auth, budget_seconds)
 
 

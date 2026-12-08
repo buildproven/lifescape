@@ -13,6 +13,7 @@ process; outbound calls are stubs, so no test reaches a network.
 
 from __future__ import annotations
 
+import json
 import logging
 import threading
 import time
@@ -25,8 +26,9 @@ import anyio
 import httpx2
 import pytest
 from mcp.server.auth.provider import AccessToken
-from mcp_types import REQUEST_TIMEOUT
+from mcp_types import METHOD_NOT_FOUND, REQUEST_TIMEOUT
 from starlette.applications import Starlette
+from starlette.types import Message, Scope
 
 from lifescape import mcp_http, mcp_server
 from lifescape.connectors.base import DataRequest, RawResponse
@@ -504,3 +506,138 @@ def test_bui_2337_req_2_the_outbound_deadline_starts_at_the_first_outbound_call(
     time.sleep(0.3)
 
     assert deadline.call("census_acs", lambda: "answered") == "answered"
+
+
+# BUI-2363: claude.ai opens subscriptions/listen 4-5 times a session. The stateless server sends
+# no notifications, so the listen stream carried nothing until the BUI-2337 budget cut it at 8 s
+# and left the ASGI response unfinished ("ASGI callable returned without completing response").
+LISTEN_SECONDS = 1.0
+MODERN_VERSION = "2026-07-28"
+LISTEN_HEADERS = {"mcp-protocol-version": MODERN_VERSION, "mcp-method": "subscriptions/listen"}
+LISTEN = {
+    "jsonrpc": "2.0",
+    "id": 9,
+    "method": "subscriptions/listen",
+    "params": {
+        "_meta": {
+            "io.modelcontextprotocol/protocolVersion": MODERN_VERSION,
+            "io.modelcontextprotocol/clientCapabilities": {},
+            "io.modelcontextprotocol/clientInfo": {"name": "claude-ai", "version": "1"},
+        },
+        "notifications": {"toolsListChanged": True},
+    },
+}
+
+
+def test_bui_2363_req_1_listen_answers_a_complete_json_rpc_error_under_1_s(
+    tmp_path: Path,
+) -> None:
+    async def main() -> tuple[httpx2.Response, float]:
+        async with _cold_site(tmp_path) as client:
+            return await _timed(client.post("/api/mcp", json=LISTEN, headers=LISTEN_HEADERS))
+
+    response, seconds = _run(main)
+
+    assert seconds < LISTEN_SECONDS, seconds
+    assert response.status_code == 404
+    assert response.headers["content-type"] == "application/json"
+    answer = response.json()
+    assert answer["jsonrpc"] == "2.0"
+    assert answer["id"] == 9
+    assert answer["error"]["code"] == METHOD_NOT_FOUND
+    assert "subscriptions/listen" in answer["error"]["message"]
+    assert "result" not in answer
+
+
+async def _asgi_exchange(
+    tmp_path: Path, body: bytes, headers: dict[str, str]
+) -> tuple[list[Message], float]:
+    """Send one POST to /api/mcp straight through ASGI and keep every message the app sends."""
+    site = create_app(tmp_path, hosted_demo=True, hosted_mcp=_owner_app(tmp_path))
+    raw_headers = [
+        (b"host", HOSTED_ORIGIN.removeprefix("https://").encode()),
+        (b"content-type", b"application/json"),
+        (b"content-length", str(len(body)).encode()),
+        *((name.lower().encode(), value.encode()) for name, value in headers.items()),
+    ]
+    scope: Scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "https",
+        "path": "/api/mcp",
+        "raw_path": b"/api/mcp",
+        "root_path": "",
+        "query_string": b"",
+        "headers": raw_headers,
+        "server": ("lifescape.buildproven.ai", 443),
+        "client": ("127.0.0.1", 50000),
+    }
+    disconnected = anyio.Event()
+    sent: list[Message] = []
+    request_sent = False
+
+    async def receive() -> Message:
+        nonlocal request_sent
+        if not request_sent:
+            request_sent = True
+            return {"type": "http.request", "body": body, "more_body": False}
+        await disconnected.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(message: Message) -> None:
+        sent.append(message)
+
+    async with site.router.lifespan_context(site):
+        started = time.perf_counter()
+        with anyio.fail_after(BUDGET_SECONDS):
+            await site(scope, receive, send)
+        seconds = time.perf_counter() - started
+        disconnected.set()
+    return sent, seconds
+
+
+@pytest.mark.parametrize(
+    ("token", "status"),
+    [(SIGNED_IN, 404), (None, 401), (EXPIRED, 401)],
+)
+def test_bui_2363_req_2_the_listen_response_completes_and_opens_no_stream(
+    tmp_path: Path, token: str | None, status: int
+) -> None:
+    """The body ends (``more_body`` false) and no SSE stream starts; the OAuth check still
+    comes first, so only a valid token reaches the refusal."""
+    headers = {**JSON_HEADERS, **LISTEN_HEADERS}
+    if token is not None:
+        headers["Authorization"] = f"Bearer {token}"
+
+    sent, seconds = _run(lambda: _asgi_exchange(tmp_path, json.dumps(LISTEN).encode(), headers))
+
+    starts = [message for message in sent if message["type"] == "http.response.start"]
+    assert len(starts) == 1, sent
+    content_type = dict(starts[0]["headers"]).get(b"content-type", b"")
+    assert not content_type.startswith(b"text/event-stream"), content_type
+    assert sent[-1]["type"] == "http.response.body", sent
+    assert sent[-1].get("more_body", False) is False, sent
+    assert starts[0]["status"] == status
+    assert seconds < LISTEN_SECONDS, seconds
+
+
+def test_bui_2363_req_2_a_listen_without_an_id_completes_and_opens_no_stream(
+    tmp_path: Path,
+) -> None:
+    """A listen message with no id is a notification, not a request: the transport acknowledges
+    it at once, and no stream opens."""
+    notification = {key: value for key, value in LISTEN.items() if key != "id"}
+    headers = {**JSON_HEADERS, **LISTEN_HEADERS, "Authorization": f"Bearer {SIGNED_IN}"}
+
+    sent, seconds = _run(
+        lambda: _asgi_exchange(tmp_path, json.dumps(notification).encode(), headers)
+    )
+
+    starts = [message for message in sent if message["type"] == "http.response.start"]
+    assert len(starts) == 1, sent
+    assert starts[0]["status"] == 202
+    assert sent[-1]["type"] == "http.response.body", sent
+    assert sent[-1].get("more_body", False) is False, sent
+    assert seconds < LISTEN_SECONDS, seconds
