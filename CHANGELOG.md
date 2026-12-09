@@ -13,6 +13,16 @@
   gates, public-data sourcing, and data deletion. `.claude/skills/steward/SKILL.md` tells `/ship`
   and PR Steward how to test, what to leave alone, and never to merge.
 
+### Fixed
+
+- **Catalog rebuild fetches the pinned CMS hospital file again (BUI-2429).** CMS removed the
+  pinned `Hospital_General_Information.csv` URL (HTTP 404), so a clean rebuild stopped.
+  `scripts/build_place_catalog.py` now fetches the same file from its Internet Archive copy when
+  the pinned URL fails; its bytes match the SHA-256 the manifest pins, and the manifest still
+  records the CMS URL. Every cached or downloaded input must now match the SHA-256 the manifest
+  records for its URL; a mismatch or a failed fetch stops the build and names the URL, the cache
+  file, each source's error, and both digests.
+
 ## 1.2.0 — 2026-11-21
 
 Lifescape is finished and free for everyone under the MIT License, with no paid tier. The README
