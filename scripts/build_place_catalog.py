@@ -1,6 +1,8 @@
 """Build the packaged place-discovery catalog from official Census bulk files.
 
-Inputs (all keyless, public, pinned by SHA-256 in the manifest):
+Inputs (all keyless, public, pinned by SHA-256 in the manifest). Each cached or downloaded input
+must match the SHA-256 the committed manifest records for its URL; when a pinned URL no longer
+answers, the same bytes are fetched from its archived copy in INPUT_MIRRORS.
 - 2024 Census Gazetteer, places: identity, land area, centroid.
 - NOAA U.S. Climate Normals 1991-2020 (annual/seasonal, by station): freezing nights, 90°F+ days,
   precipitation, snowfall, joined to each place by the nearest reporting station within 30 miles.
@@ -30,6 +32,7 @@ import argparse
 import csv
 import gzip
 import hashlib
+import http.client
 import io
 import json
 import math
@@ -38,6 +41,7 @@ import sys
 import tarfile
 import urllib.request
 import zipfile
+import zlib
 from collections import Counter
 from collections.abc import Callable, Iterable
 from itertools import pairwise
@@ -79,6 +83,12 @@ CMS_HOSPITAL_URL = (
     "https://data.cms.gov/provider-data/sites/default/files/resources/"
     "893c372430d9d71a1c52737d01239d47_1785189955/Hospital_General_Information.csv"
 )
+# Archived copies of pinned inputs whose URL no longer answers. A mirror must serve the exact
+# bytes the manifest pins; it never replaces the URL the manifest records. CMS removed the pinned
+# hospital file (HTTP 404 since 2026-11); the Internet Archive kept it ("id_" = raw bytes).
+INPUT_MIRRORS: dict[str, tuple[str, ...]] = {
+    CMS_HOSPITAL_URL: (f"https://web.archive.org/web/20261006081240id_/{CMS_HOSPITAL_URL}",),
+}
 CMS_VINTAGE = (
     "CMS Hospital General Information (xubh-q36u), modified 2026-07-22, released 2026-08-13"
 )
@@ -282,13 +292,62 @@ def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def fetch(url: str, destination: Path) -> bytes:
+def pinned_digests(manifest_path: Path) -> dict[str, str]:
+    """``{input URL: SHA-256}`` from the committed manifest; empty before the first build."""
+    if not manifest_path.exists():
+        return {}
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    return {entry["url"]: entry["sha256"] for entry in manifest["inputs"].values()}
+
+
+def download(url: str) -> bytes:
+    """The body at ``url``, with a gzip ``Content-Encoding`` removed (urllib keeps it)."""
+    with urllib.request.urlopen(url, timeout=600) as response:
+        body: bytes = response.read()
+        encoding = (response.headers.get("Content-Encoding") or "identity").strip().lower()
+    if encoding in ("gzip", "x-gzip"):
+        return gzip.decompress(body)
+    if encoding != "identity":
+        raise OSError(f"unsupported Content-Encoding {encoding!r}")
+    return body
+
+
+def fetch(url: str, destination: Path, expected: str | None = None) -> bytes:
+    """The input pinned at ``url``, from the cache or downloaded into it.
+
+    With ``expected`` (the SHA-256 the manifest pins for ``url``), a cached file must match it,
+    and a download is kept only when it matches. When ``url`` fails or serves other bytes, its
+    ``INPUT_MIRRORS`` are tried in order; the manifest still records ``url``.
+    """
     destination.parent.mkdir(parents=True, exist_ok=True)
-    if not destination.exists():
-        print(f"downloading {url}", file=sys.stderr)
-        with urllib.request.urlopen(url, timeout=600) as response:
-            destination.write_bytes(response.read())
-    return destination.read_bytes()
+    if destination.exists():
+        data = destination.read_bytes()
+        actual = sha256_bytes(data)
+        if expected is not None and actual != expected:
+            raise SystemExit(
+                f"cached {destination} for {url} has SHA-256 {actual}, but the manifest pins "
+                f"{expected}; delete it to download the pinned file again"
+            )
+        return data
+    failures: list[str] = []
+    for source in (url, *INPUT_MIRRORS.get(url, ())):
+        print(f"downloading {source}", file=sys.stderr)
+        try:
+            data = download(source)
+        # OSError covers URLError, HTTPError, timeouts, and a bad gzip header; EOFError and
+        # zlib.error a truncated or corrupt gzip body.
+        except (OSError, EOFError, zlib.error, http.client.HTTPException) as exc:
+            failures.append(f"{source}: {exc}")
+            continue
+        actual = sha256_bytes(data)
+        if expected is not None and actual != expected:
+            failures.append(f"{source}: SHA-256 {actual}, not the pinned {expected}")
+            continue
+        destination.write_bytes(data)
+        return data
+    raise SystemExit(
+        f"cannot fetch the input pinned at {url} into {destination}: {'; '.join(failures)}"
+    )
 
 
 def clean_value(raw: str) -> float | None:
@@ -1146,7 +1205,10 @@ def coverage_and_bounds(rows: list[dict[str, str]]) -> tuple[dict[str, Any], dic
 def build(refresh_geocoder: bool = False) -> tuple[bytes, dict[str, Any], bytes]:
     """Return the compressed catalog, its manifest, and the geocoder response used."""
     inputs: dict[str, dict[str, str]] = {}
-    gazetteer_bytes = fetch(GAZETTEER_URL, CACHE / "2024_Gaz_place_national.zip")
+    pins = pinned_digests(MANIFEST_PATH)
+    gazetteer_bytes = fetch(
+        GAZETTEER_URL, CACHE / "2024_Gaz_place_national.zip", pins.get(GAZETTEER_URL)
+    )
     inputs["gazetteer"] = {
         "url": GAZETTEER_URL,
         "vintage": GAZETTEER_VINTAGE,
@@ -1156,13 +1218,15 @@ def build(refresh_geocoder: bool = False) -> tuple[bytes, dict[str, Any], bytes]
     metro_population = b""
     for table in ACS_TABLES:
         url = f"{ACS_BASE}/data/5YRData/acsdt5y2024-{table}.dat"
-        data = fetch(url, CACHE / f"acsdt5y2024-{table}.dat")
+        data = fetch(url, CACHE / f"acsdt5y2024-{table}.dat", pins.get(url))
         if table == "b01003":
             metro_population = data
         inputs[table] = {"url": url, "vintage": ACS_VINTAGE, "sha256": sha256_bytes(data)}
         tables[table] = read_acs_table(data)
 
-    noaa_bytes = fetch(NOAA_URL, CACHE / "noaa-normals-1991-2020-annualseasonal.tar.gz")
+    noaa_bytes = fetch(
+        NOAA_URL, CACHE / "noaa-normals-1991-2020-annualseasonal.tar.gz", pins.get(NOAA_URL)
+    )
     inputs["noaa_normals"] = {
         "url": NOAA_URL,
         "vintage": NOAA_VINTAGE,
@@ -1182,7 +1246,7 @@ def build(refresh_geocoder: bool = False) -> tuple[bytes, dict[str, Any], bytes]
     }
     downloaded: dict[str, bytes] = {}
     for key, (url, vintage, cache_name) in sources.items():
-        downloaded[key] = fetch(url, CACHE / cache_name)
+        downloaded[key] = fetch(url, CACHE / cache_name, pins.get(url))
         inputs[key] = {"url": url, "vintage": vintage, "sha256": sha256_bytes(downloaded[key])}
     geography = Geography(
         ShoreIndex(
