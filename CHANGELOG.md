@@ -15,6 +15,11 @@
 
 ### Fixed
 
+- **Match card hospital note names how the facility was located (BUI-2453).** The note said every
+  distance went to the facility's ZIP Code centroid. It now says the facility's street address
+  (Census Geocoder) or, when the geocoder could not match the address, the centroid of its ZIP
+  Code Tabulation Area. A snapshot saved before the location method existed says the method is
+  not recorded.
 - **Catalog rebuild fetches the pinned CMS hospital file again (BUI-2429).** CMS removed the
   pinned `Hospital_General_Information.csv` URL (HTTP 404), so a clean rebuild stopped.
   `scripts/build_place_catalog.py` now fetches the same file from its Internet Archive copy when
