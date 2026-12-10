@@ -741,8 +741,20 @@ function hospitalSourceNote(item) {
   if (!source) {
     return '<p class="field-help">Hospital: no emergency-capable hospital in the CMS file is known for this town.</p>';
   }
-  return `<p class="field-help">Hospital (CMS Hospital General Information, emergency services; straight-line miles from the town centroid to the facility's ZIP Code centroid, not drive time): ${escapeHtml(source.name)}, ${escapeHtml(source.miles.toFixed(1))} mi.</p>`;
+  const destination =
+    HOSPITAL_LOCATION_DESTINATIONS[source.location_method] ??
+    "the facility (how the facility was located is not recorded)";
+  return `<p class="field-help">Hospital (CMS Hospital General Information, emergency services; straight-line miles from the town centroid to ${destination}, not drive time): ${escapeHtml(source.name)}, ${escapeHtml(source.miles.toFixed(1))} mi.</p>`;
 }
+
+/* Where the distance ends for each `location_method` in discovery.HOSPITAL_LOCATION_METHODS.
+   Snapshots saved before the method existed, or an unknown value, state no method. */
+const HOSPITAL_LOCATION_DESTINATIONS = Object.freeze({
+  __proto__: null,
+  census_geocoder: "the facility's street address (Census Geocoder)",
+  zcta_centroid:
+    "the centroid of the facility's ZIP Code Tabulation Area (the Census Geocoder could not match its street address)",
+});
 
 function whyPanel(item) {
   const rows = item.fields
