@@ -1,5 +1,5 @@
 ---
-name: lifescape
+name: towns
 description: Evidence-backed retirement town decisions through the Lifescape MCP tools. Finds U.S. towns that feel like the owner's example towns or wanted qualities, helps build a shortlist, fetches public-source evidence (Census ACS, NOAA) as proposals the owner approves, and compares finalists with the strict engine, where critical gates eliminate, weights rank the survivors, and a sensitivity check shows how stable the ranks are. Uses the hosted Lifescape server and its packaged place catalog. Use when the owner wants to find places to retire or move to, compare finalist towns, or see what evidence a town still needs. Triggers include "where should we retire", "towns like Traverse City", "find walkable towns with mild winters", "compare these towns", "what do we still need to know about this town".
 ---
 

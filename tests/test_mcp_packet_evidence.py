@@ -457,7 +457,7 @@ def test_req_pkt_4_local_store_keeps_accepting_evidence_path(tmp_path: Path) -> 
 
 
 def test_req_pkt_5_skill_passes_packet_id_after_approve_evidence() -> None:
-    skill = (Path(__file__).resolve().parents[1] / "skills" / "lifescape" / "SKILL.md").read_text(
+    skill = (Path(__file__).resolve().parents[1] / "skills" / "towns" / "SKILL.md").read_text(
         encoding="utf-8"
     )
     workflow = skill.split("## Workflow", 1)[1].split("## Tools", 1)[0]

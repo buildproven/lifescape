@@ -36,4 +36,4 @@ mcpb:
 		npm ci --ignore-scripts --no-audit --no-fund; \
 	fi
 	npm run --silent mcpb
-	cd skills && zip -qr ../dist/lifescape-skill.zip lifescape -x '*/__pycache__/*' '*/.DS_Store'
+	cd skills && zip -qr ../dist/lifescape-skill.zip towns -x '*/__pycache__/*' '*/.DS_Store'

@@ -22,7 +22,7 @@ from mcp import Client
 from lifescape.mcp_server import create_server
 
 REPOSITORY = Path(__file__).resolve().parents[1]
-SKILL = REPOSITORY / "skills" / "lifescape" / "SKILL.md"
+SKILL = REPOSITORY / "skills" / "towns" / "SKILL.md"
 MANIFEST = REPOSITORY / "manifest.json"
 README = REPOSITORY / "README.md"
 MCPB = "@anthropic-ai/mcpb@2.1.2"

@@ -34,7 +34,7 @@ from lifescape.research import ResearchError, require_complete_packet_evidence
 from lifescape.resources import bundled_config
 from lifescape.store import LocalStore
 
-SKILL = Path(__file__).resolve().parents[1] / "skills" / "lifescape" / "SKILL.md"
+SKILL = Path(__file__).resolve().parents[1] / "skills" / "towns" / "SKILL.md"
 # New Bern gets every critical value but these; Lake Geneva gets none.
 OPEN_FOR_NEW_BERN = ("annual_snowfall", "one_level_inventory_count")
 

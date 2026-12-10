@@ -98,15 +98,15 @@ plugin, which gives you the skill and the hosted server:
 `https://lifescape.buildproven.ai/api/mcp` ([Connect from claude.ai](#connect-from-claudeai)).
 
 The repository root is the plugin: `.claude-plugin/plugin.json` names it, `.mcp.json` points at
-the hosted server, and `skills/lifescape` is the skill. `.claude-plugin/marketplace.json` lists
+the hosted server, and `skills/towns` is the skill. `.claude-plugin/marketplace.json` lists
 that one plugin with `"source": "./"`. Check both with `claude plugin validate .`. Point
 `.mcp.json` at your own deployment before you install it from your own marketplace.
 
 **Skills over MCP:** the server also serves the plugin's skill through the MCP Skills extension
 (`io.modelcontextprotocol/skills`, `skills/list` and `skills/get`). A client with MCP skills
-support (Claude Code v2.1.331 or later, public beta) sees it as `lifescape:lifescape` without
-installing the plugin. It serves the same `skills/lifescape/SKILL.md` the plugin ships, as
-`skill://lifescape/SKILL.md`, with a SHA-256 digest and size.
+support (Claude Code v2.1.331 or later, public beta) sees it as `lifescape:towns` without
+installing the plugin. It serves the same `skills/towns/SKILL.md` the plugin ships, as
+`skill://towns/SKILL.md`, with a SHA-256 digest and size.
 
 ### Test the plugin with evals
 

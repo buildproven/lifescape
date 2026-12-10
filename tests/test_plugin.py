@@ -26,7 +26,7 @@ from lifescape.mcp_server import create_server
 REPOSITORY = Path(__file__).resolve().parents[1]
 PLUGIN = REPOSITORY / ".claude-plugin" / "plugin.json"
 MCP_CONFIG = REPOSITORY / ".mcp.json"
-SKILL = REPOSITORY / "skills" / "lifescape" / "SKILL.md"
+SKILL = REPOSITORY / "skills" / "towns" / "SKILL.md"
 HOSTED_URL = "https://lifescape.buildproven.ai/api/mcp"
 TOOL_TOKEN = re.compile(r"`([a-z]+(?:_[a-z]+)+)`")
 LOCAL_OR_INSTALL = (
