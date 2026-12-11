@@ -74,3 +74,20 @@ Methodology changes require tests covering gates, normalization, scoring,
 sensitivity, source policy, and missing-data behavior. Run tests, Ruff, mypy,
 and the benchmark before shipping. Product backlog lives in the BuildProven Linear project
 `lifescape` (key BUI); PRs say `Closes BUI-XXX`.
+
+## Pull requests and merging (the same in every buildproven repo)
+
+The owner's rule (2026-12-11): merges are automatic and every repo works the
+same way. This section is word for word the same in every repo; change it
+everywhere or nowhere.
+
+- Branch from the default branch; never push to it directly.
+- Run this repo's own checks before pushing (Commands above).
+- Open the PR as soon as the branch is pushed and turn on auto-merge:
+  `gh api -X PUT repos/buildproven/<repo>/pulls/<n>/ccr/auto_merge -f merge_method=squash`.
+  GitHub squash-merges it once the required checks pass.
+- If auto-merge is refused and every check is green, merge it:
+  `gh api -X PUT repos/buildproven/<repo>/pulls/<n>/merge -f merge_method=squash`.
+- Never merge past a failed check, never approve, never skip or delete a test
+  to get green. A `hold` label keeps a PR open on purpose.
+- Code review (`/code-review`) is welcome but is not a merge gate.
