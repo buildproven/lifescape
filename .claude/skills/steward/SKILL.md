@@ -50,7 +50,7 @@ gate before you say a PR is ready.
 
 ## Rules
 
-- Never merge a PR, enable auto-merge, or approve one. A human merges.
+- Turn on auto-merge for every PR (Brett, 2026-12-11: "merges should be automatic"): `gh api -X PUT repos/buildproven/lifescape/pulls/<n>/ccr/auto_merge -f merge_method=squash`. GitHub merges once `quality` passes. Never merge on a failed check, and never approve.
 - Never rewrite history on a branch you did not open, and never push an empty commit to re-run CI.
 - Keep the PR description's `Closes BUI-XXX` and PRD trace; do not edit them away.
 - Preserve the invariants: no invented or imputed evidence, unknown critical gates block a
