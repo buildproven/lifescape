@@ -1,7 +1,7 @@
 """Skills over MCP: the server serves the plugin's own skill through the Skills extension.
 
 Spec: https://modelcontextprotocol.io/extensions/skills/overview. The skill the plugin ships
-(``skills/lifescape/SKILL.md``) is the single source; the server serves those exact bytes.
+(``skills/towns/SKILL.md``) is the single source; the server serves those exact bytes.
 """
 
 from __future__ import annotations
@@ -21,8 +21,8 @@ from lifescape.mcp_server import create_server
 from lifescape.mcp_skills import EXTENSION_ID, GetSkillParams, SkillsExtension, _load_skill
 
 REPOSITORY = Path(__file__).resolve().parents[1]
-SKILL = REPOSITORY / "skills" / "lifescape" / "SKILL.md"
-URI = "skill://lifescape/SKILL.md"
+SKILL = REPOSITORY / "skills" / "towns" / "SKILL.md"
+URI = "skill://towns/SKILL.md"
 
 
 class _Raw(Result):
@@ -63,7 +63,7 @@ def test_skills_list_returns_the_plugin_skill_with_digest(tmp_path: Path) -> Non
     assert result["ttlMs"] > 0
     (skill,) = result["skills"]
     assert skill["uri"] == URI
-    assert skill["frontmatter"]["name"] == "lifescape"
+    assert skill["frontmatter"]["name"] == "towns"
     assert skill["frontmatter"]["description"]
     raw = SKILL.read_bytes()
     assert skill["resources"] == [

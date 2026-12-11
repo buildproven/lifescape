@@ -40,8 +40,8 @@ LOCAL_JUNK = (
     ".env.local",
     ".DS_Store",
     ".claude/settings.local.json",
-    "skills/lifescape/__pycache__/junk.cpython-312.pyc",
-    "skills/lifescape/.DS_Store",
+    "skills/towns/__pycache__/junk.cpython-312.pyc",
+    "skills/towns/.DS_Store",
 )
 JUNK_PREFIXES = (
     ".venv/",
@@ -166,9 +166,9 @@ def test_make_mcpb_packs_both_packages_without_local_files(tmp_path: Path) -> No
     with zipfile.ZipFile(stale_skill) as archive:
         skill_entries = {name for name in archive.namelist() if not name.endswith("/")}
     expected_skill = {
-        name.removeprefix("skills/") for name in files if name.startswith("skills/lifescape/")
+        name.removeprefix("skills/") for name in files if name.startswith("skills/towns/")
     }
-    assert "lifescape/SKILL.md" in expected_skill
+    assert "towns/SKILL.md" in expected_skill
     assert skill_entries == expected_skill
 
 

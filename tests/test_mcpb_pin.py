@@ -126,7 +126,7 @@ def test_req_bui_2020_8_make_mcpb_installs_pinned_dependency_when_missing_or_sta
     checkout.mkdir()
     for name in ("Makefile", "package.json", "package-lock.json"):
         shutil.copy2(ROOT / name, checkout / name)
-    skill = checkout / "skills" / "lifescape"
+    skill = checkout / "skills" / "towns"
     skill.mkdir(parents=True)
     (skill / "SKILL.md").write_text("# Lifescape\n", encoding="utf-8")
 

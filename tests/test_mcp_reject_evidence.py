@@ -273,7 +273,7 @@ def test_req_reject_2_manifest_lists_reject_evidence() -> None:
 
 
 def test_req_reject_2_skill_lists_reject_evidence() -> None:
-    skill = (REPOSITORY / "skills/lifescape/SKILL.md").read_text("utf-8")
+    skill = (REPOSITORY / "skills/towns/SKILL.md").read_text("utf-8")
     section = skill.split("\n## Tools\n", 1)[1].split("\n## ", 1)[0]
 
     assert re.search(r"^- `reject_evidence`:", section, flags=re.MULTILINE)
