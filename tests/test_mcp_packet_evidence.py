@@ -26,6 +26,7 @@ from lifescape.models import Confidence, ObservationRecord, PlaceRecord, SourceR
 from lifescape.research import (
     ResearchError,
     export_approved_evidence,
+    export_approved_manifest,
     require_complete_packet_evidence,
 )
 from lifescape.research_workspace import ResearchWorkspace
@@ -186,6 +187,15 @@ def _web_export(output_dir: Path, packet_id: str) -> Path:
     return path
 
 
+def _web_manifest(output_dir: Path, exported: Path, packet_id: str) -> Path:
+    """The per-metric provenance manifest for the exported packet evidence (BUI-2433)."""
+    stored = LocalStore(output_dir).get_packet(packet_id)
+    assert stored is not None
+    path = exported.with_name(f"{packet_id}-approved-manifest.csv")
+    path.write_text(export_approved_manifest(stored.promotions), encoding="utf-8")
+    return path
+
+
 def _ranking_view(payload: dict[str, Any]) -> dict[str, Any]:
     return {
         "ranking": payload["ranking"],
@@ -224,15 +234,17 @@ def test_req_pkt_1_explain_and_inspect_by_packet_id_match_the_web_export_csv(
     output = tmp_path / "mcp"
     packet_id = _approved_packet(output)
     exported = _web_export(output, packet_id)
+    file_side = {
+        "evidence_path": str(exported),
+        "manifest_path": str(_web_manifest(output, exported, packet_id)),
+    }
 
     explained = _ok(_call(output, "explain_town", {"place_id": NEW_BERN, "packet_id": packet_id}))
-    explained_file = _ok(
-        _call(output, "explain_town", {"place_id": NEW_BERN, "evidence_path": str(exported)})
-    )
+    explained_file = _ok(_call(output, "explain_town", {"place_id": NEW_BERN, **file_side}))
     assert explained == explained_file
 
     inspected = _ok(_call(output, "inspect_evidence", {"packet_id": packet_id}))
-    inspected_file = _ok(_call(output, "inspect_evidence", {"evidence_path": str(exported)}))
+    inspected_file = _ok(_call(output, "inspect_evidence", file_side))
     assert inspected["packet_id"] == packet_id
     assert inspected["evidence_path"] is None
     assert inspected_file["packet_id"] is None
