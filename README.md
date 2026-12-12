@@ -232,7 +232,8 @@ make mcpb
 This writes `dist/lifescape.mcpb` (the desktop extension, packed from `manifest.json`) and
 `dist/lifescape-skill.zip` (the skill ZIP), and replaces any earlier copies. `.mcpbignore` keeps
 the local `.venv`, `node_modules`, `outputs`, `.git`, and caches out of the extension, so you can
-pack from a working checkout.
+pack from a working checkout. It also leaves out `data/place-catalog/`, the build-only inputs that
+only `scripts/build_place_catalog.py` reads.
 
 ## What discovery uses
 
