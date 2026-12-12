@@ -57,6 +57,8 @@ JUNK_PREFIXES = (
     ".cache/",
     ".claude/",
 )
+# Build-only inputs that stay in the checkout but out of the bundle (BUI-2431).
+BUILD_ONLY_PREFIXES = ("data/place-catalog/",)
 # What `uv run --frozen --directory ${__dirname} lifescape mcp` needs from the bundle.
 RUNTIME_FILES = (
     "manifest.json",
@@ -160,7 +162,9 @@ def test_make_mcpb_packs_both_packages_without_local_files(tmp_path: Path) -> No
     for name in RUNTIME_FILES:
         assert name in bundled
     for name in files:
-        if name.startswith(("src/", "config/", "data/", "skills/")):
+        if name.startswith(("src/", "config/", "data/", "skills/")) and not name.startswith(
+            BUILD_ONLY_PREFIXES
+        ):
             assert name in bundled
 
     with zipfile.ZipFile(stale_skill) as archive:

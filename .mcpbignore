@@ -27,3 +27,6 @@ __pycache__
 .DS_Store
 .claude
 evals
+
+# Build-only inputs: scripts/build_place_catalog.py reads them, the runtime never does
+data/place-catalog
