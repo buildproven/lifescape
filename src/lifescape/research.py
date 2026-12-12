@@ -27,6 +27,7 @@ from lifescape.evidence import (
     validate_observation_freshness,
     validate_source,
 )
+from lifescape.evidence_audit import MANIFEST_COLUMNS
 from lifescape.models import (
     MetricDefinition,
     ObservationRecord,
@@ -533,19 +534,8 @@ def export_approved_evidence(
     stream = io.StringIO(newline="")
     writer = csv.DictWriter(stream, fieldnames=fieldnames, lineterminator="\n")
     writer.writeheader()
-    seen: set[tuple[str, str]] = set()
-    for item in sorted(
-        promotions,
-        key=lambda value: (value.observation.place.place_id, value.observation.metric_id),
-    ):
+    for item in _unique_promotions(promotions):
         observation = item.observation
-        key = (observation.place.place_id, observation.metric_id)
-        if key in seen:
-            raise ResearchError(
-                "multiple approved observations for "
-                f"{observation.place.place_id!r} and {observation.metric_id!r}"
-            )
-        seen.add(key)
         source = observation.source
         row: dict[str, str | float] = {field: "" for field in fieldnames}
         row.update(
@@ -569,6 +559,62 @@ def export_approved_evidence(
         )
         writer.writerow(row)
     return stream.getvalue()
+
+
+def export_approved_manifest(promotions: tuple[PromotionResult, ...]) -> str:
+    """Write the per-metric provenance manifest for ``export_approved_evidence``.
+
+    The evidence audit never lets a wide row's source block prove a metric: a manifest record
+    must attach a source to each metric. Each approved observation already has exactly one
+    source, so each becomes one manifest row with the same value, and the reviewer who approved
+    it is kept in ``notes``. The audit still checks every record against the source policy.
+    """
+    stream = io.StringIO(newline="")
+    writer = csv.DictWriter(stream, fieldnames=MANIFEST_COLUMNS, lineterminator="\n")
+    writer.writeheader()
+    for item in _unique_promotions(promotions):
+        observation = item.observation
+        source = observation.source
+        writer.writerow(
+            {
+                "place_id": observation.place.place_id,
+                "metric_id": observation.metric_id,
+                "value": observation.raw_value,
+                "source_url": source.url,
+                "source_title": source.title,
+                "publisher": source.publisher,
+                "tier": source.tier.value,
+                "retrieved_at": source.retrieved_at.isoformat(),
+                "observed_period": observation.observed_period,
+                "observed_at": observation.observed_at.isoformat(),
+                "source_geography": source.geography,
+                "confidence": source.confidence.value,
+                "synthetic": str(source.synthetic).lower(),
+                "notes": f"approved by {item.reviewer} in research packet {item.packet_id}",
+            }
+        )
+    return stream.getvalue()
+
+
+def _unique_promotions(promotions: tuple[PromotionResult, ...]) -> tuple[PromotionResult, ...]:
+    """Promotions in place and metric order; two approvals of one value are refused."""
+    ordered = tuple(
+        sorted(
+            promotions,
+            key=lambda value: (value.observation.place.place_id, value.observation.metric_id),
+        )
+    )
+    seen: set[tuple[str, str]] = set()
+    for item in ordered:
+        observation = item.observation
+        key = (observation.place.place_id, observation.metric_id)
+        if key in seen:
+            raise ResearchError(
+                "multiple approved observations for "
+                f"{observation.place.place_id!r} and {observation.metric_id!r}"
+            )
+        seen.add(key)
+    return ordered
 
 
 def require_complete_packet_evidence(
