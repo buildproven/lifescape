@@ -80,6 +80,7 @@ from lifescape.research import (
     SearchBrief,
     create_packet,
     export_approved_evidence,
+    export_approved_manifest,
     promote_fetched_evidence,
     readiness_for,
     require_complete_packet_evidence,
@@ -332,12 +333,14 @@ def daily_calls_from_env(env: Mapping[str, str]) -> int:
 
 @dataclass(frozen=True)
 class _EvidenceInput:
-    """The evidence CSV the engines read, and the stable identity that names its work dir."""
+    """The evidence CSV the engines read, and the stable identity that names its work dir.
+    For a packet, ``manifest`` is its approved values' per-metric provenance manifest."""
 
     path: Path
     identity: str
     in_memory: bool = False
     packet: StoredResearchPacket | None = None
+    manifest: Path | None = None
 
 
 class _InMemoryEvidence:
@@ -784,20 +787,37 @@ def create_server(
             require_complete_packet_evidence(stored.packet, metrics, stored.promotions)
         csv_text = export_approved_evidence(stored.promotions, metrics)
         path = cast(Path, _InMemoryEvidence(csv_text, f"packet:{packet_id}"))
+        manifest = cast(
+            Path,
+            _InMemoryEvidence(
+                export_approved_manifest(stored.promotions), f"packet:{packet_id}:manifest"
+            ),
+        )
         yield _EvidenceInput(
-            path=path, identity=f"packet:{packet_id}", in_memory=True, packet=stored
+            path=path,
+            identity=f"packet:{packet_id}",
+            in_memory=True,
+            packet=stored,
+            manifest=manifest,
         )
 
-    def manifest_input(manifest_path: str | None) -> Path | None:
+    def manifest_input(manifest_path: str | None, packet_id: str | None) -> Path | None:
         """The owner's local provenance manifest CSV, if one is given. The hosted (database
         store) server refuses a manifest path before it reads any file, as it refuses an
-        evidence path: the path would name a file on the server's disk, not the user's."""
+        evidence path: the path would name a file on the server's disk, not the user's. A
+        packet carries its own manifest (each approved value's source), so a manifest path
+        with a packet_id is refused too (BUI-2433)."""
         if manifest_path is None:
             return None
         if isinstance(records, DatabaseStore):
             raise ValueError(
                 "the hosted server cannot read manifest_path from a file; leave manifest_path "
                 "unset on the hosted server"
+            )
+        if packet_id is not None:
+            raise ValueError(
+                "pass manifest_path only with evidence_path: a packet_id's approved values "
+                "already carry their sources"
             )
         return _existing_file(manifest_path, "manifest")
 
@@ -1016,8 +1036,8 @@ def create_server(
                 min_length=1,
                 max_length=4096,
                 description=(
-                    "Optional local per-metric provenance manifest CSV for the evidence; "
-                    "the hosted server refuses it."
+                    "Optional local per-metric provenance manifest CSV for evidence_path; "
+                    "a packet_id carries its own, and the hosted server refuses it."
                 ),
             ),
         ] = None,
@@ -1028,9 +1048,10 @@ def create_server(
         the next research action for each unresolved metric. This does not rank towns. Evidence
         is a local evidence CSV (evidence_path) or a research packet's approved values
         (packet_id). A packet may still lack values: each critical metric without an approved
-        value is unknown, which blocks the town, and is listed as unresolved."""
+        value is unknown, which blocks the town, and is listed as unresolved. Each approved
+        packet value is audited with the source it was approved with."""
         evaluated_as_of = _parse_date(as_of)
-        manifest = manifest_input(manifest_path)
+        manifest = manifest_input(manifest_path, packet_id)
         with (
             evidence_input(evidence_path, packet_id, require_complete=False) as evidence,
             configuration() as config,
@@ -1046,7 +1067,7 @@ def create_server(
                 evidence.path,
                 load_metrics(config),
                 load_sources(config),
-                manifest_path=manifest,
+                manifest_path=manifest if evidence.manifest is None else evidence.manifest,
                 as_of=evaluated_as_of,
             )
             gates = load_gates(config).gates
@@ -1063,8 +1084,8 @@ def create_server(
                 min_length=1,
                 max_length=4096,
                 description=(
-                    "Optional local per-metric provenance manifest CSV for the evidence; "
-                    "the hosted server refuses it."
+                    "Optional local per-metric provenance manifest CSV for evidence_path; "
+                    "a packet_id carries its own, and the hosted server refuses it."
                 ),
             ),
         ] = None,
@@ -1080,7 +1101,7 @@ def create_server(
         evaluated_as_of = _parse_date(as_of)
         errors: list[str] = []
         audit: EvidenceAudit | None = None
-        manifest = manifest_input(manifest_path)
+        manifest = manifest_input(manifest_path, packet_id)
         with (
             evidence_input(evidence_path, packet_id, require_complete=False) as source,
             configuration() as config,
@@ -1102,7 +1123,7 @@ def create_server(
                     evidence,
                     loaded.metrics,
                     loaded.sources,
-                    manifest_path=manifest,
+                    manifest_path=manifest if source.manifest is None else source.manifest,
                     as_of=evaluated_as_of,
                 )
             except EvidenceError as exc:
