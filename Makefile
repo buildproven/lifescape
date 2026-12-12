@@ -33,7 +33,7 @@ mcpb:
 	if [ ! -x node_modules/.bin/mcpb ] \
 		|| [ package.json -nt node_modules/.bin/mcpb ] \
 		|| [ package-lock.json -nt node_modules/.bin/mcpb ]; then \
-		npm ci --ignore-scripts --no-audit --no-fund; \
+		npm_config_engine_strict=false npm ci --ignore-scripts --no-audit --no-fund; \
 	fi
 	npm run --silent mcpb
 	cd skills && zip -qr ../dist/lifescape-skill.zip towns -x '*/__pycache__/*' '*/.DS_Store'
