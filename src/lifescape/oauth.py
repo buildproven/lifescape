@@ -78,8 +78,10 @@ from pydantic import AnyUrl, BaseModel, ValidationError
 from starlette.middleware import Middleware
 from starlette.middleware.cors import CORSMiddleware
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, RedirectResponse, Response
+from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.routing import Route
+
+from lifescape.store import StoreError
 
 # The names the fleet sets on Vercel (machine-setup ``plugin-connect``), each read under one name.
 OWNER_ENV = "OWNER_GITHUB_LOGIN"
@@ -358,7 +360,9 @@ class PublicAddressTransport(httpx2.AsyncBaseTransport):
         host = request.url.host
         try:
             addresses = await self._resolve(host, request.url.port or 443)
-        except OSError as error:
+        except (OSError, UnicodeError) as error:
+            # ``getaddrinfo`` encodes the host with the ``idna`` codec, which raises
+            # ``UnicodeError`` (not ``OSError``) for an empty or over-long label.
             raise ClientMetadataError(
                 "invalid_client", "the client metadata host does not resolve"
             ) from error
@@ -902,6 +906,27 @@ class OwnerAuthorizationServer(
             content=registered, status_code=201, headers={"Cache-Control": "no-store"}
         )
 
+    async def token_endpoint(self, request: Request) -> Response:
+        """The SDK token handler, answering 503 ``temporarily_unavailable`` (RFC 6749 §5.2 style
+        error body, ``Retry-After``) when the spent-grant record cannot be reached.
+
+        The grant is refused, never issued, without the record (``GrantLedger``); the client
+        may retry the same code or refresh token, since it was not marked spent.
+        """
+        try:
+            response: Response = await self._token_handler.handle(request)
+        except StoreError:
+            # The error text can name the database host; the answer does not.
+            return JSONResponse(
+                {
+                    "error": "temporarily_unavailable",
+                    "error_description": "the grant record is unreachable; try again shortly",
+                },
+                status_code=503,
+                headers={"Cache-Control": "no-store", "Retry-After": "5"},
+            )
+        return response
+
     async def authorize_endpoint(self, request: Request) -> Response:
         """The SDK authorization handler, plus the cookie that binds sign-in to this browser.
 
@@ -1126,7 +1151,7 @@ class OwnerAuthorizationServer(
             ),
             Route(
                 TOKEN_PATH,
-                endpoint=self._token_handler.handle,
+                endpoint=self.token_endpoint,
                 methods=["POST", "OPTIONS"],
                 middleware=[cors, body_limit],
             ),
