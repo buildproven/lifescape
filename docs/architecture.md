@@ -95,6 +95,11 @@ two ways:
   page with `invalid_client` or `invalid_request`, never a redirect. `/token` treats the URL as
   a public client: the signed code or refresh token, bound to that client ID, and PKCE S256
   prove it, so the document is not fetched again.
+- **Issuer identification (RFC 9207, BUI-2556).** The server metadata sets
+  `authorization_response_iss_parameter_supported: true`, and every redirect that answers an
+  authorization request (the code redirect and the error redirect to the client) carries `iss`
+  equal to the metadata `issuer`. ChatGPT uses its stable redirect
+  `https://chatgpt.com/connector_platform_oauth_redirect` only when the server sets this flag.
 - **Dynamic Client Registration** at `/register` (RFC 7591), deprecated by MCP 2026-07-28 and
   kept for the deprecation window (at least 12 months). The client ID is the signed registration.
 
