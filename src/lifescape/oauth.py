@@ -610,6 +610,9 @@ class OwnerAuthorizationServer(
                 "token_endpoint_auth_methods_supported": list(AUTH_METHODS),
                 "code_challenge_methods_supported": ["S256"],
                 "client_id_metadata_document_supported": True,
+                # RFC 9207 (BUI-2557): every authorization response names its issuer, so
+                # ChatGPT keeps its stable redirect instead of one per connector.
+                "authorization_response_iss_parameter_supported": True,
             }
         )
 
@@ -931,7 +934,8 @@ class OwnerAuthorizationServer(
         """The SDK authorization handler, plus the cookie that binds sign-in to this browser.
 
         A client ID that is a metadata document URL is verified first (``_verify_metadata``);
-        a refusal is an error page, never a redirect to the URI the request named.
+        a refusal is an error page, never a redirect to the URI the request named. Every other
+        redirect is an error response to the client, and gets ``iss`` (RFC 9207).
         """
         params = request.query_params if request.method == "GET" else await request.form()
         client_id = params.get("client_id")
@@ -961,7 +965,16 @@ class OwnerAuthorizationServer(
                 httponly=True,
                 samesite="lax",
             )
+        elif response.status_code == 302 and location:
+            response.headers["location"] = self._with_issuer(location)
         return response
+
+    def _with_issuer(self, location: str) -> str:
+        """``location`` with ``iss`` appended last; the other parameters stay as they are."""
+        parts = urlsplit(location)
+        issuer = urlencode({"iss": self._issuer})
+        query = f"{parts.query}&{issuer}" if parts.query else issuer
+        return parts._replace(query=query).geturl()
 
     async def _verify_metadata(self, client_id: str, redirect: str | None) -> OwnerClient:
         """The client a metadata document describes, when it lists ``redirect`` (or, with no
@@ -1073,7 +1086,9 @@ class OwnerAuthorizationServer(
             },
             CODE_SECONDS,
         )
-        target = construct_redirect_uri(state.ru, code=authorization_code, state=state.cs)
+        target = construct_redirect_uri(
+            state.ru, code=authorization_code, state=state.cs, iss=self._issuer
+        )
         response = RedirectResponse(target, status_code=302, headers={"Cache-Control": "no-store"})
         self._clear_binding(response)
         return response

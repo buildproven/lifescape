@@ -81,6 +81,10 @@ requirements (PRD) ─▶ architecture/design (ADR, docs) ─▶ code ─▶ uni
   non-loopback redirect. The metadata already listed S256, `/register` and auth method `none`, and
   tokens were already bound to the server's resource. `tests/test_oauth_chatgpt.py` proves all three
   (REQ-CHATGPT-1..3).
+- FR17 surface, hosted, issuer (BUI-2557): the metadata sets
+  `authorization_response_iss_parameter_supported`, and every authorization response to the client
+  (the code redirect and each error redirect) carries `iss`, the metadata `issuer` (RFC 9207), so
+  ChatGPT keeps its stable redirect. `tests/test_oauth_iss.py` proves it (REQ-ISS-1..3).
 - Hosted store, per user (BUI-2211): `research_packets` and `run_report_indexes` have an `owner`
   column holding the signed-in user's token `sub` (`''` for no user). `src/lifescape/store_db.py::DatabaseStore`
   reads and writes only the caller's rows, so another user's packet or run ID reads as not found.
