@@ -524,18 +524,29 @@ def _binding(state: str) -> str:
     return base64.urlsafe_b64encode(digest).decode().rstrip("=")
 
 
+# The site's tab icons (served by ``lifescape.web``) and footer line on the sign-in pages.
+_ICON_LINKS = (
+    '<link rel="icon" href="/favicon.ico" sizes="48x48">'
+    '<link rel="icon" href="/favicon.svg" type="image/svg+xml">'
+    '<link rel="apple-touch-icon" href="/apple-touch-icon.png">'
+)
+COPYRIGHT = "© 2026 BuildProven. All rights reserved."
+
+
 def _error_page(status: int, title: str, message: str) -> HTMLResponse:
     body = (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
-        f"<title>{html.escape(title)}</title></head><body><h1>{html.escape(title)}</h1>"
-        f"<p>{html.escape(message)}</p></body></html>"
+        f"<title>{html.escape(title)}</title>{_ICON_LINKS}</head>"
+        f"<body><h1>{html.escape(title)}</h1><p>{html.escape(message)}</p>"
+        f"<footer><p>{COPYRIGHT}</p></footer></body></html>"
     )
     return HTMLResponse(
         body,
         status_code=status,
         headers={
             "Cache-Control": "no-store",
-            "Content-Security-Policy": "default-src 'none'",
+            # img-src 'self' lets the browser load the site's own tab icon and nothing else.
+            "Content-Security-Policy": "default-src 'none'; img-src 'self'",
             "X-Content-Type-Options": "nosniff",
         },
     )
