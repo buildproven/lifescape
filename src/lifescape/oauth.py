@@ -621,6 +621,9 @@ class OwnerAuthorizationServer(
                 "token_endpoint_auth_methods_supported": list(AUTH_METHODS),
                 "code_challenge_methods_supported": ["S256"],
                 "client_id_metadata_document_supported": True,
+                # RFC 9207: every authorization response redirect carries ``iss``; ChatGPT
+                # uses its stable redirect only when the server says so.
+                "authorization_response_iss_parameter_supported": True,
             }
         )
 
@@ -961,6 +964,13 @@ class OwnerAuthorizationServer(
         finally:
             _VERIFIED_CLIENT.reset(reset)
         location = response.headers.get("location", "")
+        if (
+            response.status_code == 302
+            and not location.startswith(f"{GITHUB_AUTHORIZE_URL}?")
+            and "error" in parse_qs(urlsplit(location).query)
+        ):
+            # An error redirect to the client (built by the SDK) names this issuer too (RFC 9207).
+            response.headers["location"] = construct_redirect_uri(location, iss=self._issuer)
         if response.status_code == 302 and location.startswith(f"{GITHUB_AUTHORIZE_URL}?"):
             state = parse_qs(urlsplit(location).query)["state"][0]
             response.set_cookie(
@@ -1084,7 +1094,9 @@ class OwnerAuthorizationServer(
             },
             CODE_SECONDS,
         )
-        target = construct_redirect_uri(state.ru, code=authorization_code, state=state.cs)
+        target = construct_redirect_uri(
+            state.ru, code=authorization_code, state=state.cs, iss=self._issuer
+        )
         response = RedirectResponse(target, status_code=302, headers={"Cache-Control": "no-store"})
         self._clear_binding(response)
         return response
