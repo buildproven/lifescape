@@ -167,8 +167,9 @@ a gate or affect an evidence-backed score. Unknown critical evidence blocks a fi
 never guesses a missing value or produces a purchase recommendation.
 
 See it first: a [40-second tour of the app](https://lifescape.buildproven.ai/#tour) and a
-[finished synthetic decision](https://lifescape.buildproven.ai/demo). The public site is static and
-runs no app code; the app itself runs only on your computer.
+[finished synthetic decision](https://lifescape.buildproven.ai/demo). The public site serves those
+pages and the [hosted MCP server](#hosted-server-the-authors-instance) at `/api/mcp` with GitHub
+sign-in; the web app itself runs only on your computer.
 
 The approved [place-discovery PRD](docs/prd/lifescape-place-discovery.md) is the product source of
 truth. Product work must cite its goal, functional requirement, non-functional requirement, or

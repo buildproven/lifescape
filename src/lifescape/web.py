@@ -95,6 +95,41 @@ BODY_LIMITS: dict[str, tuple[int, str]] = {
         "recommendation request exceeds the 64 KB limit",
     ),
 }
+# Title and description of each public page; ``templates/_site_meta.html`` turns them into the
+# head's canonical URL and Open Graph and X (Twitter) card tags.
+PUBLIC_PAGES: dict[str, dict[str, str]] = {
+    "/": {
+        "path": "/",
+        "title": "Lifescape — decide where retirement still works",
+        "description": (
+            "Lifescape makes retirement-town decisions explainable: hard constraints eliminate, "
+            "weighted evidence ranks, and uncertainty stays visible."
+        ),
+    },
+    "/demo": {
+        "path": "/demo",
+        "title": "Lifescape demo — a finished retirement decision",
+        "description": (
+            "A completed synthetic Lifescape retirement-town decision, showing ranked, blocked, "
+            "and uncertain outcomes."
+        ),
+    },
+    "/privacy": {
+        "path": "/privacy",
+        "title": "Privacy policy — Lifescape",
+        "description": (
+            "What the hosted Lifescape server stores, who can sign in, and how to delete the data."
+        ),
+    },
+}
+# Tab and home-screen icons in ``static/site``, served at the site root.
+SITE_ROOT_FILES = {
+    "favicon.ico": "image/x-icon",
+    "favicon.svg": "image/svg+xml",
+    "apple-touch-icon.png": "image/png",
+    "icon-512.png": "image/png",
+    "site.webmanifest": "application/manifest+json",
+}
 HOSTED_RUN_LIMIT = 6
 HOSTED_RUN_WINDOW_SECONDS = 60.0
 HOSTED_GLOBAL_RUN_LIMIT = 30
@@ -711,7 +746,7 @@ def create_app(
     @app.get("/", include_in_schema=False)
     def index() -> HTMLResponse:
         if hosted_demo:
-            return HTMLResponse(landing_template.render())
+            return HTMLResponse(landing_template.render(page=PUBLIC_PAGES["/"]))
         return HTMLResponse(
             app_template.render(
                 rail_note_title="Local by design",
@@ -723,14 +758,28 @@ def create_app(
     def finished_demo() -> Response:
         if not hosted_demo:
             return RedirectResponse("/")
-        return HTMLResponse(demo_template.render())
+        return HTMLResponse(demo_template.render(page=PUBLIC_PAGES["/demo"]))
 
     @app.get("/privacy", include_in_schema=False)
     def privacy_policy() -> HTMLResponse:
         """The hosted server's privacy policy, which the plugin manifest names (BUI-2021)."""
         if not hosted_demo:
             raise HTTPException(status_code=404, detail="the local app has no hosted privacy page")
-        return HTMLResponse(privacy_template.render())
+        return HTMLResponse(privacy_template.render(page=PUBLIC_PAGES["/privacy"]))
+
+    site_dir = package_dir / "static" / "site"
+
+    def serve_site_file(name: str, media_type: str) -> Callable[[], FileResponse]:
+        def site_file() -> FileResponse:
+            return FileResponse(site_dir / name, media_type=media_type)
+
+        return site_file
+
+    # Browsers and home screens ask for these at the site root, not under /static.
+    for name, media_type in SITE_ROOT_FILES.items():
+        app.add_api_route(
+            f"/{name}", serve_site_file(name, media_type), methods=["GET"], include_in_schema=False
+        )
 
     @app.get("/api/bootstrap")
     def bootstrap() -> dict[str, object]:
