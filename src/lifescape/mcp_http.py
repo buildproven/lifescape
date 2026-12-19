@@ -19,6 +19,9 @@ sign-in belongs to the authorization server named by ``issuer_url``.
 server (``lifescape.oauth``) that signs users in through GitHub and issues those tokens: the
 owner only, or any GitHub user with ``LIFESCAPE_SIGNUP=open`` (BUI-2212). Each tool call acts for
 the token's ``sub`` and counts against that user's ``LIFESCAPE_DAILY_CALLS`` for the UTC day.
+Each finished tool call also adds 1 to a count per UTC day, tool and outcome, with no user data;
+``GET /api/usage`` returns the last 30 days of those counts to the owner's ``USAGE_TOKEN`` only
+(``lifescape.usage``, BUI-2376).
 ``create_hosted_mcp_app`` builds it from the deployment's environment for the public site
 (``lifescape.web.create_hosted_site``); with a setting missing or unusable, every owner path
 answers 503 naming the variables, so the site's pages still serve.
@@ -94,6 +97,7 @@ from lifescape.store import (
     store_from_env,
 )
 from lifescape.store_db import DatabaseStore
+from lifescape.usage import USAGE_PATH, USAGE_TOKEN_ENV, MemoryUsage, UsageLedger, usage_route
 
 MCP_PATH = "/api/mcp"
 RESOURCE_METADATA_PATH = "/.well-known/oauth-protected-resource"
@@ -110,6 +114,7 @@ OWNER_PATHS = (
     TOKEN_PATH,
     REGISTER_PATH,
     GITHUB_CALLBACK_PATH,
+    USAGE_PATH,
 )
 ALL_METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
 LOGGER = logging.getLogger(__name__)
@@ -412,6 +417,7 @@ def create_http_app(
     request_budget_seconds: float | None = None,
     outbound_timeout_seconds: float | None = None,
     live_connectors: ConnectorFactory | None = None,
+    usage: UsageLedger | None = None,
 ) -> Starlette:
     """Build the ASGI app for the hosted endpoint at ``<base_url>/api/mcp``.
 
@@ -421,7 +427,8 @@ def create_http_app(
     ``request_budget_seconds`` (default ``REQUEST_BUDGET_SECONDS``) bounds each request and
     ``outbound_timeout_seconds`` (default ``lifescape.mcp_server.OUTBOUND_TIMEOUT_SECONDS``)
     each tool call's public-data requests (BUI-2337); ``live_connectors`` builds those
-    connectors (default: the public-data connectors).
+    connectors (default: the public-data connectors). ``usage`` counts each finished tool call
+    (``lifescape.usage``); unset, a database store counts in its database.
 
     Run its lifespan (any ASGI server does) before serving requests: it starts the Streamable
     HTTP session manager. Sessions are stateless and answers are JSON, so any replica can serve
@@ -445,6 +452,7 @@ def create_http_app(
         call_limit=call_limit,
         outbound_timeout_seconds=outbound_timeout_seconds,
         live_connectors=live_connectors,
+        usage=usage,
     )
     app = server.streamable_http_app(
         streamable_http_path=MCP_PATH,
@@ -479,7 +487,9 @@ def create_owner_http_app(
     spent codes and refresh tokens, so every replica on that database refuses a grant another
     replica exchanged (BUI-2027); the local store is one process, so they are recorded in it.
     ``github_transport`` replaces the network for tests, and ``live_connectors`` the
-    public-data connectors (``create_http_app``).
+    public-data connectors (``create_http_app``). ``GET /api/usage`` serves the tool-call counts
+    (in the database store, or in this process for any other store) to ``USAGE_TOKEN`` in ``env``;
+    unset, it answers 401 to every request (BUI-2376).
     """
     settings = OAuthSettings.from_env(env)
     limit = CallLimit(per_day=daily_calls_from_env(env)) if call_limit is None else call_limit
@@ -492,6 +502,7 @@ def create_owner_http_app(
         grants=records if isinstance(records, DatabaseStore) else None,
         github_transport=github_transport,
     )
+    usage: UsageLedger = records if isinstance(records, DatabaseStore) else MemoryUsage()
     app = create_http_app(
         output_dir=output_dir,
         base_url=origin,
@@ -501,8 +512,10 @@ def create_owner_http_app(
         store=records,
         call_limit=limit,
         live_connectors=live_connectors,
+        usage=usage,
     )
     app.router.routes.extend(authorization.routes())
+    app.router.routes.append(usage_route(usage, env.get(USAGE_TOKEN_ENV, ""), limit.today))
     return app
 
 

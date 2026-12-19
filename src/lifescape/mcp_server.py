@@ -17,6 +17,9 @@ packet until every town has approved critical evidence. A server on the database
 On the hosted server each signed-in user may make ``LIFESCAPE_DAILY_CALLS`` (default 200) tool
 calls per UTC day; the next call is refused until the next UTC day, to protect the free public
 data APIs the tools call (BUI-2212). The stdio server has no user and no limit.
+A hosted server on the database store counts each finished tool call per UTC day, tool and
+outcome (``lifescape.usage``, BUI-2376), with no user ID, arguments or results; a ``run_tool``
+call counts under the tool it ran. A failure to count never fails the call.
 """
 
 from __future__ import annotations
@@ -27,7 +30,7 @@ import json
 import sqlite3
 import threading
 import time
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
@@ -37,15 +40,17 @@ from io import StringIO
 from pathlib import Path
 from typing import Annotated, Any, Protocol, cast
 
+import anyio
 from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.auth.provider import TokenVerifier
 from mcp.server.auth.settings import AuthSettings
 from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.context import Context
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.mcpserver.tools import Tool
 from mcp.server.mcpserver.utilities.func_metadata import ArgModelBase
 from mcp.shared.exceptions import MCPError
-from mcp_types import REQUEST_TIMEOUT, ToolAnnotations
+from mcp_types import REQUEST_TIMEOUT, CallToolResult, InputRequiredResult, ToolAnnotations
 from pydantic import ConfigDict, Field, ValidationError
 
 from lifescape.config import load_configuration, load_gates, load_metrics, load_sources
@@ -99,6 +104,7 @@ from lifescape.research_workspace import ResearchWorkspace, StoredResearchPacket
 from lifescape.resources import bundled_config
 from lifescape.store import RunReportIndex, Store, StoreError, store_from_env
 from lifescape.store_db import DatabaseStore
+from lifescape.usage import ERROR, OK, UsageLedger, record_tool_call
 
 LIVE_RESEARCH_BRIEF = "research_brief.live.yaml"
 MAX_FINALISTS = 25
@@ -367,6 +373,33 @@ class _InMemoryEvidence:
 
 ToolFunction = Callable[..., dict[str, Any]]
 ConnectorFactory = Callable[[], Sequence[Connector]]
+# Called once per finished tool call with the tool name, the client's arguments and the outcome.
+ToolCallCounter = Callable[[str, Mapping[str, Any], str], Awaitable[None]]
+
+
+class _CountingServer(MCPServer[Any]):
+    """``MCPServer`` that reports each finished tool call to ``count`` (BUI-2376).
+
+    Counting here, around ``call_tool``, also sees the calls the SDK refuses before a tool runs
+    (arguments that fail the input schema). A call cancelled before it answers is not counted."""
+
+    def __init__(self, name: str, *, count: ToolCallCounter | None, **settings: Any) -> None:
+        super().__init__(name, **settings)
+        self._count = count
+
+    async def call_tool(
+        self, name: str, arguments: dict[str, Any], context: Context[Any, Any] | None = None
+    ) -> CallToolResult | InputRequiredResult:
+        if self._count is None:
+            return await super().call_tool(name, arguments, context)
+        try:
+            result = await super().call_tool(name, arguments, context)
+        except Exception:
+            await self._count(name, arguments, ERROR)
+            raise
+        failed = isinstance(result, CallToolResult) and result.is_error
+        await self._count(name, arguments, ERROR if failed else OK)
+        return result
 
 
 def _reporting(fn: ToolFunction) -> ToolFunction:
@@ -693,6 +726,7 @@ def create_server(
     store: Store | None = None,
     call_limit: CallLimit | None = None,
     outbound_timeout_seconds: float | None = None,
+    usage: UsageLedger | None = None,
 ) -> MCPServer:
     """Build the Lifescape MCP server. ``config_dir`` defaults to the packaged config;
     ``live_connectors`` builds the public-data connectors each ``fetch_live_evidence`` uses
@@ -707,7 +741,9 @@ def create_server(
     ``outbound_timeout_seconds`` limits how long one tool call waits on public-data APIs in
     total; past it the call fails with ``OutboundTimeoutError``. Unset, a hosted server uses
     ``OUTBOUND_TIMEOUT_SECONDS`` (BUI-2337) and the stdio server keeps only each request's own
-    socket timeout."""
+    socket timeout. ``usage`` counts each finished tool call per UTC day (``limit.today``), tool
+    and outcome (BUI-2376); unset, a hosted server on the database store counts in its database
+    and any other server counts nothing."""
     records = store_from_env(output_dir) if store is None else store
     configured_geographies = research_geographies_from_environment()
     hosted = auth is not None or token_verifier is not None
@@ -718,6 +754,13 @@ def create_server(
         else records
         if isinstance(records, DatabaseStore)
         else DailyCalls()
+    )
+    counter: UsageLedger | None = (
+        usage
+        if usage is not None
+        else records
+        if hosted and isinstance(records, DatabaseStore)
+        else None
     )
 
     def current_user() -> str | None:
@@ -1519,8 +1562,26 @@ def create_server(
         ),
         admit_call,
     )
-    return MCPServer(
+
+    def counted_tool(name: str, arguments: Mapping[str, Any]) -> str | None:
+        """The tool a call counts under: a ``run_tool`` call counts under the tool it ran. A
+        name this server does not have is client text, so it is never a counter key."""
+        if name == door.name:
+            ran = arguments.get("tool")
+            return ran if isinstance(ran, str) and ran in by_name else name
+        return name if name in by_name else None
+
+    async def count_call(name: str, arguments: Mapping[str, Any], outcome: str) -> None:
+        tool = counted_tool(name, arguments)
+        if counter is None or tool is None:
+            return
+        day = limit.today().isoformat()
+        # The store call blocks; run it off the event loop.
+        await anyio.to_thread.run_sync(record_tool_call, counter, day, tool, outcome)
+
+    return _CountingServer(
         "lifescape",
+        count=None if counter is None else count_call,
         instructions=(
             "Start each chat with run_tool and no arguments: it lists every tool the server has "
             "now. A tool in that list but not in your tool list was added after this chat started: "
