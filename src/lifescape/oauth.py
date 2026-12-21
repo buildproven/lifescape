@@ -456,7 +456,11 @@ def _metadata_redirects(client_id: str, document: object) -> tuple[str, list[str
         raise ClientMetadataError(
             "invalid_client", "the client metadata's redirect_uris is not a list of URLs"
         )
-    if document.get("token_endpoint_auth_method", "none") != "none":
+    # A public client only. ChatGPT's document prefers private_key_jwt but lists "none"
+    # in token_endpoint_auth_methods_supported; such a client signs in with PKCE, no secret.
+    supported = document.get("token_endpoint_auth_methods_supported")
+    can_use_none = isinstance(supported, list) and "none" in supported
+    if document.get("token_endpoint_auth_method", "none") != "none" and not can_use_none:
         raise ClientMetadataError(
             "invalid_client", "token_endpoint_auth_method must be none (a public client)"
         )
