@@ -456,7 +456,11 @@ def _metadata_redirects(client_id: str, document: object) -> tuple[str, list[str
         raise ClientMetadataError(
             "invalid_client", "the client metadata's redirect_uris is not a list of URLs"
         )
-    if document.get("token_endpoint_auth_method", "none") != "none":
+    # A public client only. ChatGPT's document prefers private_key_jwt but lists "none"
+    # in token_endpoint_auth_methods_supported; such a client signs in with PKCE, no secret.
+    supported = document.get("token_endpoint_auth_methods_supported")
+    can_use_none = isinstance(supported, list) and "none" in supported
+    if document.get("token_endpoint_auth_method", "none") != "none" and not can_use_none:
         raise ClientMetadataError(
             "invalid_client", "token_endpoint_auth_method must be none (a public client)"
         )
@@ -524,18 +528,29 @@ def _binding(state: str) -> str:
     return base64.urlsafe_b64encode(digest).decode().rstrip("=")
 
 
+# The site's tab icons (served by ``lifescape.web``) and footer line on the sign-in pages.
+_ICON_LINKS = (
+    '<link rel="icon" href="/favicon.ico" sizes="48x48">'
+    '<link rel="icon" href="/favicon.svg" type="image/svg+xml">'
+    '<link rel="apple-touch-icon" href="/apple-touch-icon.png">'
+)
+COPYRIGHT = "© 2026 BuildProven. All rights reserved."
+
+
 def _error_page(status: int, title: str, message: str) -> HTMLResponse:
     body = (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
-        f"<title>{html.escape(title)}</title></head><body><h1>{html.escape(title)}</h1>"
-        f"<p>{html.escape(message)}</p></body></html>"
+        f"<title>{html.escape(title)}</title>{_ICON_LINKS}</head>"
+        f"<body><h1>{html.escape(title)}</h1><p>{html.escape(message)}</p>"
+        f"<footer><p>{COPYRIGHT}</p></footer></body></html>"
     )
     return HTMLResponse(
         body,
         status_code=status,
         headers={
             "Cache-Control": "no-store",
-            "Content-Security-Policy": "default-src 'none'",
+            # img-src 'self' lets the browser load the site's own tab icon and nothing else.
+            "Content-Security-Policy": "default-src 'none'; img-src 'self'",
             "X-Content-Type-Options": "nosniff",
         },
     )
@@ -610,6 +625,9 @@ class OwnerAuthorizationServer(
                 "token_endpoint_auth_methods_supported": list(AUTH_METHODS),
                 "code_challenge_methods_supported": ["S256"],
                 "client_id_metadata_document_supported": True,
+                # RFC 9207: every authorization response redirect carries ``iss``; ChatGPT
+                # uses its stable redirect only when the server says so.
+                "authorization_response_iss_parameter_supported": True,
             }
         )
 
@@ -950,6 +968,13 @@ class OwnerAuthorizationServer(
         finally:
             _VERIFIED_CLIENT.reset(reset)
         location = response.headers.get("location", "")
+        if (
+            response.status_code == 302
+            and not location.startswith(f"{GITHUB_AUTHORIZE_URL}?")
+            and "error" in parse_qs(urlsplit(location).query)
+        ):
+            # An error redirect to the client (built by the SDK) names this issuer too (RFC 9207).
+            response.headers["location"] = construct_redirect_uri(location, iss=self._issuer)
         if response.status_code == 302 and location.startswith(f"{GITHUB_AUTHORIZE_URL}?"):
             state = parse_qs(urlsplit(location).query)["state"][0]
             response.set_cookie(
@@ -1073,7 +1098,9 @@ class OwnerAuthorizationServer(
             },
             CODE_SECONDS,
         )
-        target = construct_redirect_uri(state.ru, code=authorization_code, state=state.cs)
+        target = construct_redirect_uri(
+            state.ru, code=authorization_code, state=state.cs, iss=self._issuer
+        )
         response = RedirectResponse(target, status_code=302, headers={"Cache-Control": "no-store"})
         self._clear_binding(response)
         return response

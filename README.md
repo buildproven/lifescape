@@ -145,6 +145,7 @@ these:
 | `LIFESCAPE_OAUTH_SIGNING_KEY`          | at least 32 characters, such as `openssl rand -base64 48`           |
 | `LIFESCAPE_STORE`                      | `database`                                                          |
 | `DATABASE_URL`                         | the Postgres URL (the Neon integration sets it); psycopg 3 connects |
+| `LIFESCAPE_SIGNUP`                     | optional: `open`, any GitHub login; unset or `owner`, owner only    |
 
 If one is missing or unusable, `/api/mcp` answers 503 with the names to set or fix (never the
 values), and the landing, demo, and privacy pages still serve.
@@ -167,8 +168,9 @@ a gate or affect an evidence-backed score. Unknown critical evidence blocks a fi
 never guesses a missing value or produces a purchase recommendation.
 
 See it first: a [40-second tour of the app](https://lifescape.buildproven.ai/#tour) and a
-[finished synthetic decision](https://lifescape.buildproven.ai/demo). The public site is static and
-runs no app code; the app itself runs only on your computer.
+[finished synthetic decision](https://lifescape.buildproven.ai/demo). The public site serves those
+pages and the [hosted MCP server](#hosted-server-the-authors-instance) at `/api/mcp` with GitHub
+sign-in; the web app itself runs only on your computer.
 
 The approved [place-discovery PRD](docs/prd/lifescape-place-discovery.md) is the product source of
 truth. Product work must cite its goal, functional requirement, non-functional requirement, or
@@ -232,7 +234,8 @@ make mcpb
 This writes `dist/lifescape.mcpb` (the desktop extension, packed from `manifest.json`) and
 `dist/lifescape-skill.zip` (the skill ZIP), and replaces any earlier copies. `.mcpbignore` keeps
 the local `.venv`, `node_modules`, `outputs`, `.git`, and caches out of the extension, so you can
-pack from a working checkout.
+pack from a working checkout. It also leaves out `data/place-catalog/`, the build-only inputs that
+only `scripts/build_place_catalog.py` reads.
 
 ## What discovery uses
 

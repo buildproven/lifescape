@@ -95,8 +95,17 @@ a:focus-visible {
   text-transform: uppercase;
 }
 
+.demo-footer .copyright {
+  display: block;
+  grid-column: 1 / -1;
+  padding-bottom: 18px;
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: none;
+}
+
 .try-link,
-.demo-footer > a:last-child {
+.demo-footer > a:not(.wordmark) {
   justify-self: end;
   padding-bottom: 4px;
   border-bottom: 1px solid currentColor;
