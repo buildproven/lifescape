@@ -145,6 +145,7 @@ these:
 | `LIFESCAPE_OAUTH_SIGNING_KEY`          | at least 32 characters, such as `openssl rand -base64 48`           |
 | `LIFESCAPE_STORE`                      | `database`                                                          |
 | `DATABASE_URL`                         | the Postgres URL (the Neon integration sets it); psycopg 3 connects |
+| `LIFESCAPE_SIGNUP`                     | optional: `open`, any GitHub login; unset or `owner`, owner only    |
 
 If one is missing or unusable, `/api/mcp` answers 503 with the names to set or fix (never the
 values), and the landing, demo, and privacy pages still serve.
