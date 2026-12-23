@@ -25,7 +25,9 @@ owner is set, the store refuses (``StoreConfigError``) instead of guessing whose
 The same database holds the OAuth codes and refresh tokens already spent (``claim_grant``), so
 every hosted replica refuses a grant any other replica has exchanged (BUI-2027), and each
 user's tool calls per UTC day (``count_call``), so the daily limit holds across replicas
-(BUI-2212). Only the current day's counts are kept.
+(BUI-2212). Only the current day's counts are kept. It also counts every hosted tool call per UTC
+day, tool name and outcome (``count_tool_call``, BUI-2376): those rows hold no user ID, arguments
+or results, so they are kept for ``GET /api/usage`` (``lifescape.usage``).
 """
 
 from __future__ import annotations
@@ -76,6 +78,7 @@ from lifescape.store import (
     check_packet_id,
     check_run_id,
 )
+from lifescape.usage import USAGE_TABLE, UsageRow
 
 # Bare Postgres schemes, and the SQLAlchemy dialect+driver they connect through.
 POSTGRES_SCHEMES = frozenset({"postgres", "postgresql"})
@@ -133,6 +136,19 @@ DAILY_CALLS = Table(
     Column("day", String(10), nullable=False),
     Column("calls", Integer, nullable=False),
     PrimaryKeyConstraint(OWNER_COLUMN, "day"),
+)
+
+
+# One row per UTC day, tool name and outcome (``ok`` or ``error``) with that many tool calls.
+# The key is the whole row: no user ID, arguments or results (BUI-2376).
+TOOL_CALL_COUNTS = Table(
+    USAGE_TABLE,
+    METADATA,
+    Column("day", String(10), nullable=False),
+    Column("tool", String(64), nullable=False),
+    Column("outcome", String(5), nullable=False),
+    Column("calls", Integer, nullable=False),
+    PrimaryKeyConstraint("day", "tool", "outcome"),
 )
 
 
@@ -375,6 +391,46 @@ class DatabaseStore:
                 connection.execute(insert(DAILY_CALLS).values(owner=user, day=day, calls=1))
             count = connection.execute(select(DAILY_CALLS.c.calls).where(*owned)).scalar_one()
         return int(count)
+
+    def count_tool_call(self, day: str, tool: str, outcome: str) -> None:
+        """Add one call of ``tool`` with ``outcome`` to ``day``'s count, as every store on this
+        database sees it. Like ``count_call``, a first insert another replica wins is retried
+        once as an update of that replica's row."""
+        try:
+            self._add_tool_call(day, tool, outcome)
+        except StoreError as exc:
+            if not isinstance(exc.__cause__, IntegrityError):
+                raise
+            self._add_tool_call(day, tool, outcome)
+
+    def _add_tool_call(self, day: str, tool: str, outcome: str) -> None:
+        key = (
+            TOOL_CALL_COUNTS.c.day == day,
+            TOOL_CALL_COUNTS.c.tool == tool,
+            TOOL_CALL_COUNTS.c.outcome == outcome,
+        )
+        with self._transaction() as connection:
+            updated = connection.execute(
+                update(TOOL_CALL_COUNTS).where(*key).values(calls=TOOL_CALL_COUNTS.c.calls + 1)
+            )
+            if updated.rowcount == 0:
+                connection.execute(
+                    insert(TOOL_CALL_COUNTS).values(day=day, tool=tool, outcome=outcome, calls=1)
+                )
+
+    def tool_usage(self, since: str, until: str) -> list[UsageRow]:
+        """Every tool-call count from ``since`` to ``until`` (``YYYY-MM-DD``, both included),
+        ordered by day, tool and outcome."""
+        table = TOOL_CALL_COUNTS
+        with self._transaction() as connection:
+            rows = connection.execute(
+                select(table.c.day, table.c.tool, table.c.outcome, table.c.calls)
+                .where(table.c.day >= since, table.c.day <= until)
+                .order_by(table.c.day, table.c.tool, table.c.outcome)
+            ).all()
+        return [
+            (str(day), str(tool), str(outcome), int(calls)) for day, tool, outcome, calls in rows
+        ]
 
     def _parse[T](self, parse: Callable[[str], T], kind: str, key: object, document: object) -> T:
         try:

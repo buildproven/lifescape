@@ -47,6 +47,7 @@ authorization server (BUI-2010).
 | `POST /token` | Code and refresh-token exchange | CORS open; body size limit |
 | `POST /register` | Dynamic client registration | Redirect URIs: `https://claude.ai/api/mcp/auth_callback` or loopback `/callback`; CORS open; body size limit |
 | `GET /oauth/github/callback` | GitHub OAuth callback | Issues a code only to the `OWNER_GITHUB_LOGIN` account |
+| `GET /api/usage` | Tool calls per UTC day, tool and outcome (`ok`/`error`) for the last 30 days (BUI-2376) | `Authorization: Bearer <USAGE_TOKEN>` required; 401 without it, and always while `USAGE_TOKEN` is unset. The counts hold no user ID, arguments or results |
 
 When an OAuth or store variable is missing or unusable, every owner path answers 503
 `not_configured` and names the variables to set or fix (names, never values); the pages still

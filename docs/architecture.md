@@ -75,6 +75,21 @@ and keep their rules: preferences discover, gates eliminate, weights rank, evide
   with a name it validates the arguments against that tool's current schema and calls it. The
   server instructions tell the agent to call it first and never to ask for a new chat.
 
+### Usage counts
+
+The hosted server counts how much each tool is used, so the build system has a real-use signal
+(BUI-2376, `src/lifescape/usage.py`). Each finished tool call adds 1 to a row keyed by UTC day,
+tool name and outcome (`ok` or `error`) in the hosted database (`tool_call_counts`, on
+`DatabaseStore`). The row holds nothing else: no user ID, arguments or results. A `run_tool` call
+counts under the tool it ran; a tool name the server does not have is never stored. The stdio
+server counts nothing.
+
+- `GET /api/usage` returns the last 30 days as JSON (`{"from", "to", "days": {day: {tool: {"ok",
+  "error"}}}}`) to `Authorization: Bearer <USAGE_TOKEN>` only. Without the token, and always while
+  `USAGE_TOKEN` is unset, it answers 401.
+- A failure to count never fails the tool call. The first failure in a process is logged; later
+  ones are not, so a store that is down does not flood the log.
+
 ### Hosted sign-in (OAuth)
 
 The hosted endpoint (`src/lifescape/mcp_http.py`) is its own OAuth 2.1 authorization server
