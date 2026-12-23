@@ -4,5 +4,11 @@
     "api/index.py": {
       "maxDuration": 30
     }
-  }
+  },
+  "crons": [
+    {
+      "path": "/api/cron/daily-calls",
+      "schedule": "7 0 * * *"
+    }
+  ]
 }

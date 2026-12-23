@@ -25,9 +25,10 @@ owner is set, the store refuses (``StoreConfigError``) instead of guessing whose
 The same database holds the OAuth codes and refresh tokens already spent (``claim_grant``), so
 every hosted replica refuses a grant any other replica has exchanged (BUI-2027), and each
 user's tool calls per UTC day (``count_call``), so the daily limit holds across replicas
-(BUI-2212). Only the current day's counts are kept. It also counts every hosted tool call per UTC
-day, tool name and outcome (``count_tool_call``, BUI-2376): those rows hold no user ID, arguments
-or results, so they are kept for ``GET /api/usage`` (``lifescape.usage``).
+(BUI-2212). Only the current day's counts are kept: a call drops the past days' rows, and so does
+the daily cron (``drop_past_calls``, BUI-2775) when no call comes. It also counts every hosted
+tool call per UTC day, tool name and outcome (``count_tool_call``, BUI-2376): those rows hold no
+user ID, arguments or results, so they are kept for ``GET /api/usage`` (``lifescape.usage``).
 """
 
 from __future__ import annotations
@@ -40,6 +41,7 @@ from typing import NamedTuple, Self
 from sqlalchemy import (
     Column,
     Connection,
+    Delete,
     Engine,
     Float,
     Integer,
@@ -380,10 +382,18 @@ class DatabaseStore:
                 raise
         return self._add_call(user, day)
 
+    def drop_past_calls(self, day: str) -> int:
+        """Delete every user's count of a day before ``day`` and return how many rows went.
+
+        ``count_call`` drops them too, but only when a call comes; the daily cron
+        (``lifescape.cron``) calls this so a quiet site keeps no past day's rows."""
+        with self._transaction() as connection:
+            return int(connection.execute(_past_calls(day)).rowcount)
+
     def _add_call(self, user: str, day: str) -> int:
         owned = (DAILY_CALLS.c.owner == user, DAILY_CALLS.c.day == day)
         with self._transaction() as connection:
-            connection.execute(delete(DAILY_CALLS).where(DAILY_CALLS.c.day < day))
+            connection.execute(_past_calls(day))
             # The update locks the row, so two replicas' calls are counted one after the other.
             updated = connection.execute(
                 update(DAILY_CALLS).where(*owned).values(calls=DAILY_CALLS.c.calls + 1)
@@ -438,6 +448,11 @@ class DatabaseStore:
             return parse(str(document))
         except ValueError as exc:
             raise ValueError(f"cannot load {kind} {key} from the {self.label}: {exc}") from exc
+
+
+def _past_calls(day: str) -> Delete:
+    """The rows of ``daily_tool_calls`` for the days before ``day`` (``YYYY-MM-DD``)."""
+    return delete(DAILY_CALLS).where(DAILY_CALLS.c.day < day)
 
 
 def _reason(exc: DBAPIError) -> str:
