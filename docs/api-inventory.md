@@ -48,6 +48,7 @@ authorization server (BUI-2010).
 | `POST /register` | Dynamic client registration | Redirect URIs: `https://claude.ai/api/mcp/auth_callback` or loopback `/callback`; CORS open; body size limit |
 | `GET /oauth/github/callback` | GitHub OAuth callback | Issues a code only to the `OWNER_GITHUB_LOGIN` account |
 | `GET /api/usage` | Tool calls per UTC day, tool and outcome (`ok`/`error`) for the last 30 days (BUI-2376) | `Authorization: Bearer <USAGE_TOKEN>` required; 401 without it, and always while `USAGE_TOKEN` is unset. The counts hold no user ID, arguments or results |
+| `GET /api/cron/daily-calls` | Daily Vercel cron: deletes the per-user call counts (`daily_tool_calls`) of every UTC day before today; answers `{"before", "deleted"}` (BUI-2775) | `Authorization: Bearer <CRON_SECRET>` required; 401 without it, and always while `CRON_SECRET` is unset; 503 when the store cannot be written. Served with the database store only |
 
 When an OAuth or store variable is missing or unusable, every owner path answers 503
 `not_configured` and names the variables to set or fix (names, never values); the pages still

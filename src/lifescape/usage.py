@@ -125,7 +125,8 @@ def usage_counts(rows: Iterable[UsageRow]) -> UsageCounts:
     return counts
 
 
-def _bearer(request: Request) -> str:
+def bearer_token(request: Request) -> str:
+    """The value of ``Authorization: Bearer <value>``, or empty for any other header."""
     scheme, _, value = request.headers.get("authorization", "").partition(" ")
     return value.strip() if scheme.lower() == "bearer" else ""
 
@@ -139,7 +140,7 @@ def usage_route(ledger: UsageLedger, admin_token: str, today: Callable[[], date]
     # A plain function: Starlette runs it in a worker thread, so the store query never blocks
     # the event loop.
     def tool_usage(request: Request) -> Response:
-        given = _bearer(request).encode()
+        given = bearer_token(request).encode()
         if not expected or not hmac.compare_digest(given, expected):
             return JSONResponse(
                 {
