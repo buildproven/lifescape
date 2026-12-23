@@ -82,6 +82,7 @@ from lifescape.oauth import (
     METADATA_PATH,
     REGISTER_PATH,
     REQUIRED_ENV,
+    SIGNUP_ENV,
     TOKEN_PATH,
     OAuthConfigError,
     OAuthSettings,
@@ -486,6 +487,8 @@ def create_owner_http_app(
     ``store`` unset, ``LIFESCAPE_STORE`` in ``env`` picks it. A database store also records
     spent codes and refresh tokens, so every replica on that database refuses a grant another
     replica exchanged (BUI-2027); the local store is one process, so they are recorded in it.
+    The local store keeps one person's files, so with signup open it is refused
+    (``StoreConfigError``, BUI-2673).
     ``github_transport`` replaces the network for tests, and ``live_connectors`` the
     public-data connectors (``create_http_app``). ``GET /api/usage`` serves the tool-call counts
     (in the database store, or in this process for any other store) to ``USAGE_TOKEN`` in ``env``;
@@ -495,6 +498,11 @@ def create_owner_http_app(
     limit = CallLimit(per_day=daily_calls_from_env(env)) if call_limit is None else call_limit
     origin = public_origin(base_url)
     records = store_from_env(output_dir, env) if store is None else store
+    if settings.open_signup and not isinstance(records, DatabaseStore):
+        raise StoreConfigError(
+            f"{SIGNUP_ENV}=open needs {STORE_ENV}={DATABASE_STORE}: the {records.label} keeps one "
+            "person's files, so every user would read the others' records"
+        )
     authorization = OwnerAuthorizationServer(
         settings,
         issuer=origin,
