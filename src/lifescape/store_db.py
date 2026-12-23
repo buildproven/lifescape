@@ -84,7 +84,8 @@ from lifescape.usage import USAGE_TABLE, UsageRow
 POSTGRES_SCHEMES = frozenset({"postgres", "postgresql"})
 POSTGRES_DRIVER = "postgresql+psycopg"
 
-# A GitHub login is at most 39 characters; the column leaves room for another identity provider.
+# The owner's login (at most 39 characters) or ``github:<account ID>``, with room for another
+# identity provider.
 OWNER_LENGTH = 255
 OWNER_COLUMN = "owner"
 # The owner of a row saved with no user (``user=None``).
