@@ -53,6 +53,7 @@ from mcp.shared.exceptions import MCPError
 from mcp_types import REQUEST_TIMEOUT, CallToolResult, InputRequiredResult, ToolAnnotations
 from pydantic import ConfigDict, Field, ValidationError
 
+from lifescape import usage as usage_module
 from lifescape.config import load_configuration, load_gates, load_metrics, load_sources
 from lifescape.connectors import CensusAcsConnector, Connector, NoaaGsoyConnector
 from lifescape.connectors.base import DataRequest, RawResponse, ValidationResult
@@ -1576,8 +1577,17 @@ def create_server(
         if counter is None or tool is None:
             return
         day = limit.today().isoformat()
-        # The store call blocks; run it off the event loop.
-        await anyio.to_thread.run_sync(record_tool_call, counter, day, tool, outcome)
+        # The store call blocks; run it off the event loop, and never let a stalled write hold
+        # the tool result: past usage.COUNT_TIMEOUT_SECONDS the count is dropped and logged.
+        limit_seconds = usage_module.COUNT_TIMEOUT_SECONDS
+        with anyio.move_on_after(limit_seconds) as scope:
+            await anyio.to_thread.run_sync(
+                record_tool_call, counter, day, tool, outcome, abandon_on_cancel=True
+            )
+        if scope.cancelled_caught:
+            usage_module.FAILURE_LOG.report(
+                TimeoutError(f"the tool-call count write timed out after {limit_seconds}s")
+            )
 
     return _CountingServer(
         "lifescape",

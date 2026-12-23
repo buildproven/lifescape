@@ -406,3 +406,33 @@ def test_req_usage_3_the_failure_is_logged_once_per_process(
     failures = [record for record in caplog.records if record.name == usage.LOGGER.name]
     assert len(failures) == 1
     assert "database store is unreachable" in failures[0].getMessage()
+
+
+class _StalledUsageStore(DatabaseStore):
+    """A database store whose usage counter write hangs (a lock or pool checkout that stalls)."""
+
+    def count_tool_call(self, day: str, tool: str, outcome: str) -> None:
+        import time
+
+        time.sleep(3)
+
+
+@pytest.mark.usefixtures("fresh_failure_log")
+def test_req_usage_3_a_stalled_count_does_not_hold_the_tool_result(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    import time
+
+    monkeypatch.setattr(usage, "COUNT_TIMEOUT_SECONDS", 0.2)
+    store = _StalledUsageStore.from_url(f"sqlite:///{tmp_path / 'store.sqlite'}")
+
+    started = time.monotonic()
+    with caplog.at_level(logging.ERROR, logger=usage.LOGGER.name):
+        (result,) = _calls(_hosted_app(tmp_path, store), FIND)
+    elapsed = time.monotonic() - started
+
+    assert not result.is_error
+    assert elapsed < 2.5, f"the tool result waited {elapsed:.1f}s on a stalled count"
+    failures = [record for record in caplog.records if record.name == usage.LOGGER.name]
+    assert len(failures) == 1
+    assert "timed out" in failures[0].getMessage()

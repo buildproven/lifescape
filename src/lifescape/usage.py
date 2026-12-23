@@ -33,6 +33,9 @@ USAGE_TOKEN_ENV = "USAGE_TOKEN"
 # The days /api/usage returns, today (UTC) included.
 USAGE_DAYS = 30
 USAGE_TABLE = "tool_call_counts"
+# The longest a tool result waits for its count to be written; past it the count is dropped and
+# logged (``FAILURE_LOG``), so a stalled database lock or pool checkout never holds a result.
+COUNT_TIMEOUT_SECONDS = 1.0
 OK = "ok"
 ERROR = "error"
 OUTCOMES = (OK, ERROR)
