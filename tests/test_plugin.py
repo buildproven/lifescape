@@ -22,6 +22,7 @@ from mcp import Client
 
 from lifescape.mcp_http import HOSTED_ORIGIN, MCP_PATH
 from lifescape.mcp_server import create_server
+from lifescape.store_db import DatabaseStore
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 PLUGIN = REPOSITORY / ".claude-plugin" / "plugin.json"
@@ -55,8 +56,11 @@ def _json(path: Path) -> dict[str, Any]:
 
 
 def _server_tool_names(tmp_path: Path) -> set[str]:
+    """The hosted server's tools: it runs on the database store and adds hosted-only tools."""
+    store = DatabaseStore.from_url(f"sqlite:///{tmp_path / 'store.sqlite'}")
+
     async def main() -> set[str]:
-        server = create_server(output_dir=tmp_path)
+        server = create_server(output_dir=tmp_path, store=store)
         async with Client(server, mode="legacy") as client:
             listed = await client.list_tools()
             return {tool.name for tool in listed.tools}

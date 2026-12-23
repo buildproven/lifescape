@@ -164,6 +164,24 @@ def _report_texts(reports: dict[str, str]) -> dict[str, str]:
     }
 
 
+def _report_dir(output_dir: Path) -> Path:
+    """Where the one comparison under ``output_dir`` wrote its reports. The hosted result names
+    no path (BUI-2426), so the test finds the files itself."""
+    (markdown,) = output_dir.rglob("comparison.md")
+    return markdown.parent
+
+
+def _written_reports(output_dir: Path) -> dict[str, str]:
+    report_dir = _report_dir(output_dir)
+    return _report_texts(
+        {
+            "markdown": str(report_dir / "comparison.md"),
+            "ranking_csv": str(report_dir / "comparison.csv"),
+            "sensitivity_csv": str(report_dir / "sensitivity.csv"),
+        }
+    )
+
+
 def _legacy_document(run_id: str) -> str:
     """A report index as saved before BUI-2022: paths and digests, no report text."""
     return json.dumps(
@@ -181,7 +199,7 @@ def _legacy_document(run_id: str) -> str:
 def test_req_rpt_1_compare_saves_report_text_in_the_database_store(tmp_path: Path) -> None:
     url = _sqlite_url(tmp_path / "hosted.sqlite")
     compared = _compare_on_packet(tmp_path / "server-a", DatabaseStore.from_url(url))
-    written = _report_texts(compared["reports"])
+    written = _written_reports(tmp_path / "server-a")
 
     index = DatabaseStore.from_url(url).get_run_index(compared["run_id"])
 
@@ -224,8 +242,8 @@ def test_req_rpt_2_fresh_server_on_the_same_database_returns_the_report_text(
 ) -> None:
     url = _sqlite_url(tmp_path / "hosted.sqlite")
     compared = _compare_on_packet(tmp_path / "server-a", DatabaseStore.from_url(url))
-    written = _report_texts(compared["reports"])
-    work_dir = Path(compared["reports"]["markdown"]).parent.parent
+    written = _written_reports(tmp_path / "server-a")
+    work_dir = _report_dir(tmp_path / "server-a").parent
     assert work_dir.is_relative_to(tmp_path / "server-a")
     shutil.rmtree(work_dir)
 

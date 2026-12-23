@@ -4,7 +4,9 @@ Claude's and ChatGPT's OAuth clients sign users in here; sign-in is delegated to
 ``LIFESCAPE_SIGNUP`` unset or ``owner``, only the GitHub login in ``OWNER_GITHUB_LOGIN`` gets a
 token; with ``open``, any GitHub login does (BUI-2212). Each token's ``sub`` is the user the hosted
 store keeps records for: the exact ``OWNER_GITHUB_LOGIN`` value for the owner (BUI-2211 moved the
-owner's rows to it), the GitHub login in lower case for anyone else (GitHub logins ignore case).
+owner's rows to it), ``github:<numeric account ID>`` for anyone else (BUI-2773: a login its holder
+gives up can be claimed by another account, an ID cannot). ``OWNER_GITHUB_ID``, when set, names the
+owner by account ID instead of login, so a claimed owner login is only another visitor.
 Port of retire-runway BUI-1857.
 
 The MCP SDK handlers serve ``/authorize`` and ``/token`` (they check PKCE S256, the client, the
@@ -41,7 +43,7 @@ import time
 from collections.abc import Awaitable, Callable, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Any, Literal, Protocol
+from typing import Any, Literal, NamedTuple, Protocol
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 import httpx2
@@ -89,6 +91,8 @@ GITHUB_CLIENT_ID_ENV = "LIFESCAPE_GITHUB_OAUTH_CLIENT_ID"
 GITHUB_CLIENT_SECRET_ENV = "LIFESCAPE_GITHUB_OAUTH_CLIENT_SECRET"
 SIGNING_KEY_ENV = "LIFESCAPE_OAUTH_SIGNING_KEY"
 REQUIRED_ENV = (OWNER_ENV, GITHUB_CLIENT_ID_ENV, GITHUB_CLIENT_SECRET_ENV, SIGNING_KEY_ENV)
+# Optional: the owner's numeric GitHub account ID (``id`` at ``api.github.com/users/<login>``).
+OWNER_ID_ENV = "OWNER_GITHUB_ID"
 # Optional: who may sign in. Unset or ``owner``, the owner only; ``open``, every GitHub login.
 SIGNUP_ENV = "LIFESCAPE_SIGNUP"
 SIGNUP_OWNER = "owner"
@@ -135,6 +139,9 @@ CIMD_MAX_REDIRECTS = 3
 
 # GitHub login: alphanumerics and single inner hyphens, up to 39 characters.
 GITHUB_LOGIN_PATTERN = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$")
+GITHUB_ID_PATTERN = re.compile(r"[1-9][0-9]{0,18}")
+# A visitor's ``sub``: this and the account ID. A login has no colon, so it is never one.
+SUBJECT_PREFIX = "github:"
 CHALLENGE_PATTERN = re.compile(r"^[A-Za-z0-9_-]{43}$")
 
 Kind = Literal["client", "state", "code", "refresh", "access"]
@@ -173,6 +180,7 @@ class OAuthSettings:
     github_client_secret: str
     signing_key: str
     open_signup: bool = False
+    owner_id: int | None = None
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> OAuthSettings:
@@ -192,6 +200,9 @@ class OAuthSettings:
                 f"{SIGNING_KEY_ENV} must be at least {MIN_SIGNING_KEY_LENGTH} characters "
                 "(for example the output of `openssl rand -base64 48`)"
             )
+        owner_id = env.get(OWNER_ID_ENV, "").strip()
+        if owner_id and not GITHUB_ID_PATTERN.fullmatch(owner_id):
+            problems[OWNER_ID_ENV] = f"{OWNER_ID_ENV} is not a GitHub account ID: {owner_id!r}"
         signup = env.get(SIGNUP_ENV, "").strip()
         if signup not in ("", SIGNUP_OWNER, SIGNUP_OPEN):
             problems[SIGNUP_ENV] = (
@@ -206,6 +217,7 @@ class OAuthSettings:
             github_client_secret=values[GITHUB_CLIENT_SECRET_ENV],
             signing_key=values[SIGNING_KEY_ENV],
             open_signup=signup == SIGNUP_OPEN,
+            owner_id=int(owner_id) if owner_id else None,
         )
 
 
@@ -569,6 +581,21 @@ def _registration_error(error: RegistrationErrorCode, description: str) -> Respo
     )
 
 
+class GitHubAccount(NamedTuple):
+    """Who GitHub says signed in: the login can change hands, the numeric ID cannot."""
+
+    login: str
+    id: int
+
+
+def _github_account(response: httpx2.Response) -> GitHubAccount:
+    login = _github_text(response, "login")
+    account_id = response.json().get("id")
+    if type(account_id) is not int or account_id < 1:
+        raise GitHubSignInError("GitHub's answer has no id")
+    return GitHubAccount(login=login, id=account_id)
+
+
 def _github_text(response: httpx2.Response, name: str) -> str:
     if response.status_code != 200:
         raise GitHubSignInError(f"GitHub answered {response.status_code}")
@@ -677,21 +704,28 @@ class OwnerAuthorizationServer(
         digest = hmac.new(key, f"client-secret:{client_id}".encode(), hashlib.sha256).digest()
         return base64.urlsafe_b64encode(digest).decode().rstrip("=")
 
-    def _is_owner(self, login: str) -> bool:
-        return login.lower() == self._settings.owner_login.lower()
+    def _is_owner(self, account: GitHubAccount) -> bool:
+        if self._settings.owner_id is not None:
+            return account.id == self._settings.owner_id
+        return account.login.lower() == self._settings.owner_login.lower()
 
-    def _subject(self, login: str) -> str | None:
-        """The ``sub`` a GitHub login signs in as, or None when it may not sign in."""
-        if self._is_owner(login):
+    def _subject(self, account: GitHubAccount) -> str | None:
+        """The ``sub`` a GitHub account signs in as, or None when it may not sign in."""
+        if self._is_owner(account):
             return self._settings.owner_login
-        if self._settings.open_signup and GITHUB_LOGIN_PATTERN.match(login):
-            return login.lower()
-        return None
+        return f"{SUBJECT_PREFIX}{account.id}" if self._settings.open_signup else None
 
     def _admits(self, subject: str) -> bool:
         """Whether a token for ``subject`` is good now: closing signup refuses every token
-        given to anyone but the owner while it was open."""
-        return bool(subject) and self._subject(subject) == subject
+        given to anyone but the owner while it was open. A ``sub`` that is a visitor's login
+        (issued before BUI-2773) names no account, so that user signs in again."""
+        if subject == self._settings.owner_login:
+            return True
+        return (
+            self._settings.open_signup
+            and subject.startswith(SUBJECT_PREFIX)
+            and GITHUB_ID_PATTERN.fullmatch(subject.removeprefix(SUBJECT_PREFIX)) is not None
+        )
 
     # ------------------------------------------------- SDK provider protocol
 
@@ -773,7 +807,8 @@ class OwnerAuthorizationServer(
                 "client_id": self._settings.github_client_id,
                 "redirect_uri": self._callback_url,
                 "state": state,
-                "allow_signup": "false",
+                # With signup open, a visitor with no GitHub account may create one there.
+                "allow_signup": "true" if self._settings.open_signup else "false",
             }
         )
         return f"{GITHUB_AUTHORIZE_URL}?{query}"
@@ -1059,7 +1094,7 @@ class OwnerAuthorizationServer(
             ) from error
 
     async def github_callback(self, request: Request) -> Response:
-        """Finish sign-in: the owner's GitHub login, or with signup open any GitHub login,
+        """Finish sign-in: the owner's GitHub account, or with signup open any GitHub account,
         gets an authorization code for its ``sub`` (``_subject``)."""
         params = request.query_params
         sealed = params.get("state", "")
@@ -1077,10 +1112,10 @@ class OwnerAuthorizationServer(
         if "error" in params or not code:
             return self._refuse(400, "GitHub did not complete the sign-in.")
         try:
-            login = await self._github_login(code)
+            account = await self._github_account(code)
         except GitHubSignInError as error:
             return self._refuse(502, f"GitHub could not confirm who you are ({error}). Try again.")
-        subject = self._subject(login)
+        subject = self._subject(account)
         if subject is None:
             return self._refuse(
                 403, "This server serves only its owner. Sign in with the owner's GitHub account."
@@ -1119,8 +1154,8 @@ class OwnerAuthorizationServer(
             samesite="lax",
         )
 
-    async def _github_login(self, code: str) -> str:
-        """Exchange GitHub's code for a GitHub token, then read the login it belongs to."""
+    async def _github_account(self, code: str) -> GitHubAccount:
+        """Exchange GitHub's code for a GitHub token, then read the account it belongs to."""
         try:
             async with httpx2.AsyncClient(
                 transport=self._github_transport, timeout=GITHUB_TIMEOUT_SECONDS
@@ -1145,7 +1180,7 @@ class OwnerAuthorizationServer(
                         "User-Agent": "lifescape-oauth",
                     },
                 )
-                return _github_text(user, "login")
+                return _github_account(user)
         except httpx2.HTTPError as error:
             raise GitHubSignInError(
                 f"GitHub could not be reached: {type(error).__name__}"

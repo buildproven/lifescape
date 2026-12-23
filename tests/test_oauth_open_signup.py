@@ -1,7 +1,7 @@
 """BUI-2212: with signup open, every GitHub user can sign in to hosted Lifescape.
 
 REQ-SIGNUP-1: with ``LIFESCAPE_SIGNUP=open`` any GitHub login gets a code and tokens, with the
-login in lower case as the token ``sub``; the owner's ``sub`` stays the exact
+``github:<account ID>`` as the token ``sub`` (BUI-2773); the owner's ``sub`` stays the exact
 ``OWNER_GITHUB_LOGIN`` value. Unset or ``owner``, only the owner signs in. REQ-SIGNUP-2: a
 signed-in user's tool calls read and write only that user's packets and runs. REQ-SIGNUP-3: a
 user's call after 200 in one UTC day (``LIFESCAPE_DAILY_CALLS`` changes it) is refused until the
@@ -60,6 +60,9 @@ ENV = {
 OPEN_ENV = {**ENV, SIGNUP_ENV: "open"}
 VISITOR = "Some-Visitor"
 OTHER_VISITOR = "another-visitor"
+# GitHub's numeric account IDs by login (logins ignore case).
+ACCOUNTS = {OWNER.lower(): 1, VISITOR.lower(): 2, OTHER_VISITOR: 3}
+VISITOR_SUB = "github:2"
 NEW_BERN = "3746340"
 METRIC = CRITICAL[0]
 DAY = date(2026, 11, 24)
@@ -90,7 +93,7 @@ def _owner_app(
         output_dir=tmp_path / "output",
         base_url=BASE,
         env=env,
-        github_transport=GitHubStub(login=login).transport(),
+        github_transport=GitHubStub(login=login, account=ACCOUNTS[login.lower()]).transport(),
         store=_database(tmp_path) if store is None else store,
     )
 
@@ -184,8 +187,8 @@ def test_req_signup_1_open_signup_gives_any_github_login_a_token_with_its_own_su
 ) -> None:
     tokens = _sign_in_as(tmp_path, VISITOR)
 
-    assert _sub(tokens["access_token"]) == VISITOR.lower()
-    assert _sub(tokens["refresh_token"]) == VISITOR.lower()
+    assert _sub(tokens["access_token"]) == VISITOR_SUB
+    assert _sub(tokens["refresh_token"]) == VISITOR_SUB
     assert _initialize_status(tmp_path, OPEN_ENV, tokens["access_token"]) == 200
 
 
@@ -231,8 +234,8 @@ def test_req_signup_1_a_refresh_keeps_the_users_own_sub(tmp_path: Path) -> None:
 
     refreshed = anyio.run(main)
 
-    assert _sub(refreshed["access_token"]) == VISITOR.lower()
-    assert _sub(refreshed["refresh_token"]) == VISITOR.lower()
+    assert _sub(refreshed["access_token"]) == VISITOR_SUB
+    assert _sub(refreshed["refresh_token"]) == VISITOR_SUB
 
 
 def test_req_signup_1_closing_signup_refuses_tokens_given_while_it_was_open(
@@ -371,7 +374,7 @@ def test_req_signup_2_two_users_tool_calls_save_and_read_only_their_own_rows(
         _owner_app(tmp_path, VISITOR, store=store), read_the_others
     )
 
-    assert (visitor_sub, owner_sub) == (VISITOR.lower(), OWNER)
+    assert (visitor_sub, owner_sub) == (VISITOR_SUB, OWNER)
     _structured(visitor_read)
     _structured(owner_read)
     for refused, packet_id in (
@@ -383,7 +386,7 @@ def test_req_signup_2_two_users_tool_calls_save_and_read_only_their_own_rows(
         assert f"research packet {packet_id} not found" in _text(refused)
     with sqlite3.connect(tmp_path / "store.sqlite") as connection:
         owners = dict(connection.execute("SELECT packet_id, owner FROM research_packets"))
-    assert owners == {visitor_packet: VISITOR.lower(), owner_packet: OWNER}
+    assert owners == {visitor_packet: VISITOR_SUB, owner_packet: OWNER}
 
 
 # REQ-SIGNUP-3 -------------------------------------------------------------------------------

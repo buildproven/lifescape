@@ -64,8 +64,7 @@ owner what is missing; do not make up a value or a file.
    it has approved critical evidence; until then it names the values still unapproved. Report
    each ranked town with its score and rank stability, and each blocked town with the gate that
    blocks it and the evidence that is missing. Use `export_report` with the run_id to get the
-   run's Markdown comparison and CSV reports as text, and give that text to the owner; the
-   hosted server's file paths cannot be opened. If `export_report` says the run has no report text, run `compare_finalists` again.
+   run's Markdown comparison and CSV reports as text, and give that text to the owner. If `export_report` says the run has no report text, run `compare_finalists` again.
 
 ## Maps
 
@@ -89,6 +88,8 @@ do not guess where it is.
 - `reject_evidence`: record the named human owner's rejection of one value, with a reason.
 - `compare_finalists`: gate, rank, and stress-test finalists on reviewed evidence.
 - `export_report`: return the Markdown and CSV report text of a comparison run.
+- `delete_my_data`: delete every record the signed-in user has on the hosted server. Call it only
+  when the user asks to delete all their Lifescape data; it cannot be undone.
 - `run_tool`: with no arguments, list every tool the server has now; with a tool name and
   arguments, run that tool. Call it first in a chat, and use it for a tool missing from your list
   (added after the chat started) instead of asking the owner to start a new chat.

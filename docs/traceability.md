@@ -46,7 +46,7 @@ requirements (PRD) ─▶ architecture/design (ADR, docs) ─▶ code ─▶ uni
 | FR21 | The run_tool tool keeps the agent surface | `docs/architecture.md::MCP agent surface` | `src/lifescape/mcp_server.py::run_tool` | `tests/test_mcp_tool_door.py::test_req_mcp_5_lists_every_tool_with_its_arguments` `tests/test_mcp_tool_door.py::test_req_mcp_5_runs_a_tool_by_name_and_returns_its_own_result` `tests/test_mcp_tool_door.py::test_req_mcp_5_checks_arguments_against_the_tool_schema` `tests/test_mcp_tool_door.py::test_req_mcp_5_refuses_an_unknown_tool_and_names_the_tools` | `tests/test_mcp_tool_door.py::test_req_mcp_5_publishes_an_open_arguments_object_and_tells_the_agent` |
 | NFR Performance | Catalog integrity verification and loading occur once | `docs/decisions/ADR-place-discovery-contract.md::Decision` | `src/lifescape/web.py::create_app` `src/lifescape/discovery.py::load_catalog` | `tests/test_discovery.py::test_release_budget_catalog_load_and_p95_search_latency` | `tests/test_web.py::test_discovery_bootstrap_describes_the_catalog_and_records_load_time` |
 | NFR Reproducibility | The search profile, catalog version, normalization configuration, | `docs/decisions/ADR-place-discovery-contract.md::Invariants` | `src/lifescape/discovery.py::ALGORITHM_VERSION` `scripts/build_place_catalog.py::build` | `tests/test_discovery.py::test_repeat_search_is_byte_identical` `tests/test_catalog_build.py::test_encoding_is_deterministic` | `tests/test_web.py::test_discovery_recommendations_return_the_documented_body_without_running_evidence` |
-| NFR Privacy | Search profiles and user decisions remain local. | `docs/decisions/ADR-place-discovery-contract.md::Migration and rollback` `docs/architecture.md::MCP agent surface` | `src/lifescape/web.py::recommend_places` `src/lifescape/static/scenario.js::save` `src/lifescape/store_db.py::DatabaseStore` `src/lifescape/mcp_server.py::create_server` `src/lifescape/templates/privacy.html` | `tests/test_web.py::test_discovery_recommendations_return_the_documented_body_without_running_evidence` `tests/test_store_per_user.py::test_req_user_1_hosted_tools_read_only_the_signed_in_users_records` `tests/test_delete_my_data.py::test_req_del_1_hosted_delete_removes_the_callers_rows_and_returns_counts` | `tests/test_user_journey.py::test_discovery_journey_from_example_town_to_recovered_shortlist` `tests/test_delete_my_data.py::test_req_del_2_privacy_says_records_are_stored_under_the_users_login` |
+| NFR Privacy | Search profiles and user decisions remain local. | `docs/decisions/ADR-place-discovery-contract.md::Migration and rollback` `docs/architecture.md::MCP agent surface` | `src/lifescape/web.py::recommend_places` `src/lifescape/static/scenario.js::save` `src/lifescape/store_db.py::DatabaseStore` `src/lifescape/mcp_server.py::create_server` `src/lifescape/templates/privacy.html` | `tests/test_web.py::test_discovery_recommendations_return_the_documented_body_without_running_evidence` `tests/test_store_per_user.py::test_req_user_1_hosted_tools_read_only_the_signed_in_users_records` `tests/test_delete_my_data.py::test_req_del_1_hosted_delete_removes_the_callers_rows_and_returns_counts` | `tests/test_user_journey.py::test_discovery_journey_from_example_town_to_recovered_shortlist` `tests/test_delete_my_data.py::test_req_del_2_privacy_says_records_are_stored_under_the_users_account` |
 | NFR Local-state compatibility | The browser state uses integer schema_version: 1. | `docs/design/discovery-journey.md::State model` | `src/lifescape/static/scenario.js::migrate` `src/lifescape/static/scenario.js::validate` | `tests/test_user_journey.py::test_discovery_recovers_from_a_malformed_saved_search` | `tests/test_user_journey.py::test_discovery_keeps_an_older_catalog_snapshot_readable` |
 | NFR Local-state corruption | JSON parse failure, missing required fields, invalid | `docs/design/discovery-journey.md::State model` | `src/lifescape/static/scenario.js::validate` `src/lifescape/static/scenario.js::load` | `tests/test_user_journey.py::test_discovery_recovers_from_a_malformed_saved_search` | `tests/test_user_journey.py::test_discovery_recovers_from_a_malformed_saved_search` |
 | NFR Stale result display | A saved result snapshot retains the component | `docs/design/discovery-journey.md::State model` | `src/lifescape/static/app.js::whyPanel` `src/lifescape/static/app.js::renderMatches` | `tests/test_user_journey.py::test_discovery_keeps_an_older_catalog_snapshot_readable` | `tests/test_user_journey.py::test_discovery_keeps_an_older_catalog_snapshot_readable` |
@@ -98,7 +98,7 @@ requirements (PRD) ─▶ architecture/design (ADR, docs) ─▶ code ─▶ uni
   it takes the user from the access token, refuses a token with no subject, needs `confirm` true,
   and returns the user and both counts. The privacy page (`src/lifescape/templates/privacy.html`)
   says that with signup open any GitHub account can sign in, that each user's records are stored
-  under their GitHub login and only they can read them, and that `delete_my_data` removes them.
+  under their GitHub account ID and only they can read them, and that `delete_my_data` removes them.
   The landing page's "Use it in Claude" section and the README give
   `https://lifescape.buildproven.ai/api/mcp` as the claude.ai connector and keep the desktop
   extension as the local option. `tests/test_delete_my_data.py` proves it (REQ-DEL-1..3).
@@ -106,7 +106,8 @@ requirements (PRD) ─▶ architecture/design (ADR, docs) ─▶ code ─▶ uni
   Unset or `owner`, only `OWNER_GITHUB_LOGIN` signs in (403 for anyone else); `open`, any GitHub
   login gets a code and tokens. `src/lifescape/oauth.py::OwnerAuthorizationServer` gives the owner
   the exact `OWNER_GITHUB_LOGIN` value as `sub` (BUI-2211 moved the owner's rows to it) and anyone
-  else their login in lower case; closing signup again refuses every non-owner token and refresh.
+  else `github:<numeric account ID>`, because a login can change hands (BUI-2773,
+  `tests/test_oauth_github_id.py`; optional `OWNER_GITHUB_ID` pins the owner the same way); closing signup again refuses every non-owner token and refresh.
   Any other value stops the server, and the hosted app answers 503 naming it.
   `src/lifescape/mcp_server.py::create_server` acts for the token's `sub` on every tool call and
   counts it: past `LIFESCAPE_DAILY_CALLS` (default 200, `src/lifescape/mcp_server.py::daily_calls_from_env`)
@@ -127,7 +128,7 @@ requirements (PRD) ─▶ architecture/design (ADR, docs) ─▶ code ─▶ uni
 - NFR Privacy, hosted (BUI-2165): the local app still keeps search profiles and user decisions on
   the device (browser state and the local files). The hosted MCP server does not: it stores
   research packets and run report indexes in the deployment owner's own database, under each
-  signed-in user's GitHub login, and `delete_my_data` removes them. The NFR Privacy row therefore
+  signed-in user's GitHub account ID, and `delete_my_data` removes them. The NFR Privacy row therefore
   traces both surfaces: the local boundary (ADR, `src/lifescape/static/scenario.js::save`) and the
   hosted store (`src/lifescape/store_db.py::DatabaseStore`, `src/lifescape/templates/privacy.html`).
   `tests/test_traceability_privacy.py` proves the row does so (REQ-PRIV-1..2). The quoted PRD

@@ -3,7 +3,7 @@
 REQ-DEL-1: a signed-in user's ``delete_my_data`` deletes every packet and run index that user
 owns, leaves every other user's rows, and returns the counts. REQ-DEL-2: the privacy page says
 that, with signup open, any GitHub account can sign in, that each user's packets and run indexes
-are stored under their GitHub login, that only they can read them, and that ``delete_my_data``
+are stored under their GitHub account, that only they can read them, and that ``delete_my_data``
 removes them. REQ-DEL-3: the landing page "Use it in Claude" section and the README give the
 hosted server URL as the way to connect from claude.ai, and keep the desktop extension as the
 local option. The database runs on a SQLite stand-in; fixture records are synthetic.
@@ -240,10 +240,10 @@ def test_req_del_2_privacy_says_any_github_account_can_sign_in(tmp_path: Path) -
     assert "When signup is open, any GitHub account can sign in" in text
 
 
-def test_req_del_2_privacy_says_records_are_stored_under_the_users_login(tmp_path: Path) -> None:
+def test_req_del_2_privacy_says_records_are_stored_under_the_users_account(tmp_path: Path) -> None:
     text = _privacy(tmp_path)
 
-    assert "stored under your GitHub login" in text
+    assert "stored under your GitHub account ID" in text
     assert "research packets" in text
     assert "run report indexes" in text
     assert "Only you can read them" in text
@@ -254,8 +254,9 @@ def test_req_del_2_privacy_says_delete_my_data_removes_them(tmp_path: Path) -> N
     section = text[text.index("Delete your data") :]
 
     assert TOOL in section
-    assert "removes every research packet and run report index stored under your GitHub login" in (
-        section
+    assert (
+        "removes every research packet and run report index stored under your GitHub account ID"
+        in section
     )
 
 

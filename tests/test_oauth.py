@@ -74,9 +74,10 @@ def _challenge(verifier: str) -> str:
 
 @dataclass
 class GitHubStub:
-    """Answers GitHub's OAuth token exchange and ``/user`` lookup with ``login``."""
+    """Answers GitHub's OAuth token exchange and ``/user`` lookup with ``login`` and its ID."""
 
     login: str = OWNER
+    account: int = 1
     token_status: int = 200
     user_text: str | None = None
     seen: list[httpx2.Request] = field(default_factory=list)
@@ -95,7 +96,7 @@ class GitHubStub:
                 return httpx2.Response(401, json={"message": "Bad credentials"})
             if self.user_text is not None:
                 return httpx2.Response(200, text=self.user_text)
-            return httpx2.Response(200, json={"login": self.login, "id": 1})
+            return httpx2.Response(200, json={"login": self.login, "id": self.account})
         return httpx2.Response(404)
 
     def transport(self) -> httpx2.MockTransport:
