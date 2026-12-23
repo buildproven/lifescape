@@ -981,6 +981,7 @@ a:focus-visible {
 
 .path-steps li {
   display: grid;
+  align-content: start;
   gap: 8px;
   padding-top: 16px;
   border-top: 1px solid rgba(23, 44, 34, 0.25);
