@@ -15,6 +15,7 @@ from __future__ import annotations
 import functools
 import logging
 import sqlite3
+import threading
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import date, timedelta
@@ -409,30 +410,34 @@ def test_req_usage_3_the_failure_is_logged_once_per_process(
 
 
 class _StalledUsageStore(DatabaseStore):
-    """A database store whose usage counter write hangs (a lock or pool checkout that stalls)."""
+    """A database store whose usage counter write hangs (a lock or pool checkout that stalls)
+    until the test releases it. A tool result that waits for the write comes back only after
+    ``finished`` is set, whatever the speed of the machine."""
 
     def count_tool_call(self, day: str, tool: str, outcome: str) -> None:
-        import time
+        self.release.wait(timeout=10)
+        self.finished.set()
 
-        time.sleep(3)
+    release = threading.Event()
+    finished = threading.Event()
 
 
 @pytest.mark.usefixtures("fresh_failure_log")
 def test_req_usage_3_a_stalled_count_does_not_hold_the_tool_result(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    import time
-
     monkeypatch.setattr(usage, "COUNT_TIMEOUT_SECONDS", 0.2)
+    monkeypatch.setattr(_StalledUsageStore, "release", threading.Event())
+    monkeypatch.setattr(_StalledUsageStore, "finished", threading.Event())
     store = _StalledUsageStore.from_url(f"sqlite:///{tmp_path / 'store.sqlite'}")
 
-    started = time.monotonic()
     with caplog.at_level(logging.ERROR, logger=usage.LOGGER.name):
         (result,) = _calls(_hosted_app(tmp_path, store), FIND)
-    elapsed = time.monotonic() - started
+    held = store.finished.is_set()
+    store.release.set()
 
     assert not result.is_error
-    assert elapsed < 2.5, f"the tool result waited {elapsed:.1f}s on a stalled count"
+    assert not held, "the tool result waited for the stalled count"
     failures = [record for record in caplog.records if record.name == usage.LOGGER.name]
     assert len(failures) == 1
     assert "timed out" in failures[0].getMessage()
