@@ -950,6 +950,18 @@ a:focus-visible {
   text-transform: none;
 }
 
+.footer-links {
+  justify-self: end;
+  display: flex;
+  gap: 24px;
+}
+
+.footer-links a {
+  font-size: 11px;
+  font-weight: 700;
+  text-decoration: none;
+}
+
 @keyframes draw-route {
   to {
     stroke-dashoffset: 0;
