@@ -329,10 +329,12 @@ def test_req_store_1_server_keeps_run_indexes_in_the_database(
     compared, exported = results[-2:]
 
     run_id = _ok(compared)["run_id"]
-    assert _ok(exported)["reports"] == _ok(compared)["reports"]
+    assert _ok(exported)["reports"] == _ok(compared)["reports"] == {}
     index = DatabaseStore.from_url(database_env).get_run_index(run_id)
     assert index is not None
-    assert index.reports == _ok(compared)["reports"]
+    assert index.reports == {}
+    assert index.contents is not None
+    assert index.contents["markdown"] == _ok(exported)["markdown"]
     assert not (output_dir / "runs").exists()
 
 

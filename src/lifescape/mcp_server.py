@@ -698,7 +698,7 @@ def _delete_my_data_tool(
         ],
     ) -> dict[str, Any]:
         """Delete every research packet and run report index stored under the signed-in
-        user's GitHub login, and return how many of each were deleted. Other users' records
+        user's GitHub account, and return how many of each were deleted. Other users' records
         stay. The delete cannot be undone: call it only when the user asks to delete their data,
         with confirm true."""
         if not confirm:
@@ -1048,6 +1048,9 @@ def create_server(
         written = {
             key: Path(path).read_bytes() for key, path in reports.items() if key != "database"
         }
+        if isinstance(records, DatabaseStore):
+            # The hosted server's work directory: nobody can open these paths (BUI-2426).
+            reports = {}
         index = RunReportIndex(
             run_id=run.run_id,
             reports=reports,
@@ -1414,9 +1417,10 @@ def create_server(
 
     def export_report(run_id: RunId) -> dict[str, Any]:
         """Return the Markdown comparison and the CSV reports of a compare_finalists run as
-        text, read from the store, with the paths where the run wrote its report files. The
-        local server also checks those files and keeps the SQLite run database; it fails when
-        a later run overwrote them. Compare the finalists again then."""
+        text, read from the store. The local server also gives the paths of the run's report
+        files and keeps the SQLite run database (`reports` is empty on the hosted server); it
+        checks the files and fails when a later run overwrote them. Compare the finalists again
+        then."""
         index = records.get_run_index(run_id, user=current_user())
         if index is None:
             raise ValueError(f"no reports for run {run_id}; call compare_finalists first")
@@ -1437,7 +1441,8 @@ def create_server(
             "run_id": run_id,
             "markdown": contents[MARKDOWN_REPORT],
             "csv": {key: text for key, text in contents.items() if key != MARKDOWN_REPORT},
-            "reports": dict(index.reports),
+            # An index saved before BUI-2426 still holds the hosted server's paths.
+            "reports": {} if isinstance(records, DatabaseStore) else dict(index.reports),
         }
 
     read_only = ToolAnnotations(read_only_hint=True, open_world_hint=False)
