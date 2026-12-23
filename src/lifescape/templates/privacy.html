@@ -39,14 +39,14 @@
     <main id="main" class="policy">
       <p class="kicker">Hosted Lifescape server</p>
       <h1>Privacy policy</h1>
-      <p>Last updated: November 24, 2026</p>
+      <p>Last updated: December 23, 2026</p>
 
       <h2>The short version</h2>
       <p>
         The Lifescape Claude plugin connects to the hosted server at
         <code>https://lifescape.buildproven.ai/api/mcp</code>. You sign in with your GitHub account.
         The server keeps your research packets and run report indexes in the deployment owner's own
-        database, stored under your GitHub login. Only you can read them through Lifescape, and
+        database, stored under your GitHub account ID. Only you can read them through Lifescape, and
         <code>delete_my_data</code> removes them. The server does not sell, share, or analyze the
         data. It sets one short-lived cookie during sign-in, to tie the GitHub sign-in to the
         browser that started it, and no tracking cookies.
@@ -55,7 +55,9 @@
       <h2>What the hosted server stores</h2>
       <p>
         The server writes these records to the owner's own database (Postgres, such as Neon). Each
-        record is stored under your GitHub login, the login GitHub confirmed when you signed in:
+        record is stored under your GitHub account ID, the number GitHub confirmed when you signed
+        in, so your records stay yours if you change your login. The deployment owner's own records
+        are stored under the owner's GitHub login:
       </p>
       <ul>
         <li>
@@ -68,14 +70,28 @@
           each comparison run, the names of the report files it wrote, their SHA-256 digests, and
           the report text that <code>export_report</code> returns.
         </li>
+        <li>
+          <strong>Your daily call count</strong> (table <code>daily_tool_calls</code>): your GitHub
+          account ID, the UTC day, and how many tool calls you made that day, to apply the daily
+          limit. Counts of past days are deleted once a day.
+        </li>
+        <li>
+          <strong>Total tool use</strong> (table <code>tool_call_counts</code>): for each UTC day,
+          how many times each tool ran and whether it failed. It names no user.
+        </li>
+        <li>
+          <strong>Used sign-in grants</strong> (table <code>spent_oauth_grants</code>): the random
+          ID of each sign-in code and refresh token already used, until it expires, so nobody can
+          use one twice. It names no user.
+        </li>
       </ul>
       <p>
-        Only you can read them through Lifescape: each tool reads and writes only the records stored
-        under the signed-in GitHub login, so another user's packet or run reads as not found. The
-        deployment's owner runs the database and can see its rows there. The comparison report files
-        themselves are written to the server's temporary working directory, which the hosting
-        platform clears; they are not kept elsewhere. The server does not store your GitHub password
-        or your GitHub access token.
+        Only you can read your packets and reports through Lifescape: each tool reads and writes
+        only the records stored under the signed-in GitHub account, so another user's packet or run
+        reads as not found. The deployment's owner runs the database and can see its rows there. The
+        comparison report files themselves are written to the server's temporary working directory,
+        which the hosting platform clears; they are not kept elsewhere. The server does not store
+        your GitHub password or your GitHub access token.
       </p>
       <p>
         The landing page and the demo store nothing. The demo uses invented evidence and runs no
@@ -87,13 +103,13 @@
         Claude signs in through GitHub, and the tools answer 401 without a valid token. When signup
         is open, any GitHub account can sign in, and each account gets its own records. If the
         deployment's owner closes signup, the rule is stricter. Only the owner's GitHub account can
-        sign in then: the server gives a token only to the GitHub login set as the deployment's
+        sign in then: the server gives a token only to the GitHub account set as the deployment's
         owner, and every other GitHub account is refused.
       </p>
 
       <h2>Services that handle the data</h2>
       <ul>
-        <li>GitHub confirms the signed-in login.</li>
+        <li>GitHub confirms the signed-in account.</li>
         <li>Vercel runs the server.</li>
         <li>The owner's database provider (such as Neon) holds the records above.</li>
         <li>
@@ -107,7 +123,7 @@
       <ol>
         <li>
           Ask Claude to delete your Lifescape data. It calls <code>delete_my_data</code>, which
-          removes every research packet and run report index stored under your GitHub login and
+          removes every research packet and run report index stored under your GitHub account ID and
           returns how many of each it deleted. Other users' records stay. The delete cannot be
           undone.
         </li>
@@ -117,9 +133,9 @@
         </li>
         <li>
           The deployment's owner can also delete records in the database itself: one user's with
-          <code>DELETE FROM research_packets WHERE owner = '&lt;login&gt;';</code> and the same
-          statement on <code>run_report_indexes</code>, or all of them by deleting the database (in
-          Neon: the project's settings, then Delete project).
+          <code>DELETE FROM research_packets WHERE owner = 'github:&lt;account ID&gt;';</code> and
+          the same statement on <code>run_report_indexes</code>, or all of them by deleting the
+          database (in Neon: the project's settings, then Delete project).
         </li>
       </ol>
 

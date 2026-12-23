@@ -17,7 +17,7 @@ tool results.
 2. In Claude, go to Customize > Skills, add a skill, choose "Upload a skill", and upload
    [`lifescape-skill.zip`](https://github.com/buildproven/lifescape/releases/latest/download/lifescape-skill.zip).
 
-The hosted server stores your research packets and run report indexes under your GitHub login, and
+The hosted server stores your research packets and run report indexes under your GitHub account, and
 only you can read them. Ask Claude to delete your data: `delete_my_data` removes all of them and
 returns how many it deleted. [`/privacy`](https://lifescape.buildproven.ai/privacy) gives the
 details.
@@ -82,7 +82,7 @@ over Streamable HTTP for Claude on the web, desktop, and mobile
 ([Connect from claude.ai](#connect-from-claudeai)). Claude signs in through GitHub. When the owner
 opens signup, any GitHub account can sign in; while signup is closed, only the GitHub login in
 `OWNER_GITHUB_LOGIN` gets a token. Each user's research packets and run report indexes are stored
-under their GitHub login, and only they can read them. `delete_my_data` deletes all of the
+under their GitHub account ID, and only they can read them. `delete_my_data` deletes all of the
 signed-in user's records and returns how many it deleted. To run the server yourself,
 [deploy your own](#deploy-your-own) instance.
 
@@ -127,7 +127,7 @@ GitHub runs the suite only from the **Plugin evals** workflow (Actions, **Run wo
 never runs on a push or pull request. The workflow needs an `ANTHROPIC_API_KEY` repository secret.
 
 [`/privacy`](https://lifescape.buildproven.ai/privacy) states what the hosted server stores (each
-user's research packets and report indexes, under their GitHub login), who can sign in, and how to
+user's research packets and report indexes, under their GitHub account ID), who can sign in, and how to
 delete the data with `delete_my_data`. The plugin manifest names it as `privacyPolicyUrl`.
 
 ### Deploy your own
@@ -145,7 +145,9 @@ these:
 | `LIFESCAPE_OAUTH_SIGNING_KEY`          | at least 32 characters, such as `openssl rand -base64 48`           |
 | `LIFESCAPE_STORE`                      | `database`                                                          |
 | `DATABASE_URL`                         | the Postgres URL (the Neon integration sets it); psycopg 3 connects |
+| `OWNER_GITHUB_ID`                      | optional: your account's numeric ID, so the login cannot be claimed |
 | `LIFESCAPE_SIGNUP`                     | optional: `open`, any GitHub login; unset or `owner`, owner only    |
+| `LIFESCAPE_DAILY_CALLS`                | optional: tool calls per user per UTC day, default 200              |
 
 If one is missing or unusable, `/api/mcp` answers 503 with the names to set or fix (never the
 values), and the landing, demo, and privacy pages still serve.
