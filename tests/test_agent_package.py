@@ -20,6 +20,7 @@ import yaml
 from mcp import Client
 
 from lifescape.mcp_server import create_server
+from lifescape.store_db import DatabaseStore
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 SKILL = REPOSITORY / "skills" / "towns" / "SKILL.md"
@@ -57,9 +58,12 @@ def _mcpb_validate(path: Path) -> subprocess.CompletedProcess[str]:
     )
 
 
-def _server_tool_names(tmp_path: Path) -> set[str]:
+def _server_tool_names(tmp_path: Path, *, hosted: bool) -> set[str]:
+    """The server's tools; the hosted server runs on the database store and adds its own."""
+    store = DatabaseStore.from_url(f"sqlite:///{tmp_path / 'store.sqlite'}") if hosted else None
+
     async def main() -> set[str]:
-        server = create_server(output_dir=tmp_path)
+        server = create_server(output_dir=tmp_path, store=store)
         async with Client(server, mode="legacy") as client:
             listed = await client.list_tools()
             return {tool.name for tool in listed.tools}
@@ -115,7 +119,7 @@ def test_req_agent_1_skill_tools_section_lists_exactly_the_server_tools(tmp_path
     listed = re.findall(r"^- `([a-z_]+)`:", section.group(1), flags=re.MULTILINE)
 
     assert len(listed) == len(set(listed)), listed
-    assert set(listed) == _server_tool_names(tmp_path)
+    assert set(listed) == _server_tool_names(tmp_path, hosted=True)
 
 
 def test_req_agent_2_manifest_runs_python_stdio_server() -> None:
@@ -137,7 +141,9 @@ def test_req_agent_2_manifest_matches_project_and_server_tools(tmp_path: Path) -
 
     assert manifest["version"] == project["project"]["version"]
     assert manifest["compatibility"]["runtimes"]["python"] == project["project"]["requires-python"]
-    assert {tool["name"] for tool in manifest["tools"]} == _server_tool_names(tmp_path)
+    assert {tool["name"] for tool in manifest["tools"]} == _server_tool_names(
+        tmp_path, hosted=False
+    )
 
 
 def test_req_agent_2_mcpb_validate_passes() -> None:
