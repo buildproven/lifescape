@@ -146,9 +146,15 @@ these:
 | `LIFESCAPE_STORE`                      | `database`                                                          |
 | `DATABASE_URL`                         | the Postgres URL (the Neon integration sets it); psycopg 3 connects |
 | `LIFESCAPE_SIGNUP`                     | optional: `open`, any GitHub login; unset or `owner`, owner only    |
+| `CRON_SECRET`                          | optional: the daily cron's key, such as `openssl rand -hex 32`      |
 
 If one is missing or unusable, `/api/mcp` answers 503 with the names to set or fix (never the
 values), and the landing, demo, and privacy pages still serve.
+
+Once a day (00:xx UTC), Vercel's cron calls `GET /api/cron/daily-calls` (`vercel.json`) with
+`Authorization: Bearer <CRON_SECRET>`; it deletes the per-user call counts of past days, so no
+user's login stays in the database after their day ends. Without `CRON_SECRET`, the route answers
+401 and the past days' counts go only when a later call comes.
 
 ## What Lifescape does
 

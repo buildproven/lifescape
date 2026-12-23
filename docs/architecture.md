@@ -89,6 +89,11 @@ server counts nothing.
   `USAGE_TOKEN` is unset, it answers 401.
 - A failure to count never fails the tool call. The first failure in a process is logged; later
   ones are not, so a store that is down does not flood the log.
+- The per-user daily-limit counts (`daily_tool_calls`) keep the current UTC day only. A call
+  drops the past days' rows, and so does Vercel's daily cron, `GET /api/cron/daily-calls`
+  (`src/lifescape/cron.py`, BUI-2775), so a quiet site keeps no user's login after their day. It
+  needs `Authorization: Bearer <CRON_SECRET>`; without it, and always while `CRON_SECRET` is
+  unset, it answers 401.
 
 ### Hosted sign-in (OAuth)
 

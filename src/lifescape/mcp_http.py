@@ -21,7 +21,9 @@ owner only, or any GitHub user with ``LIFESCAPE_SIGNUP=open`` (BUI-2212). Each t
 the token's ``sub`` and counts against that user's ``LIFESCAPE_DAILY_CALLS`` for the UTC day.
 Each finished tool call also adds 1 to a count per UTC day, tool and outcome, with no user data;
 ``GET /api/usage`` returns the last 30 days of those counts to the owner's ``USAGE_TOKEN`` only
-(``lifescape.usage``, BUI-2376).
+(``lifescape.usage``, BUI-2376). Once a day, Vercel's cron calls ``GET /api/cron/daily-calls``
+with ``CRON_SECRET``, which drops the past days' per-user call counts (``lifescape.cron``,
+BUI-2775).
 ``create_hosted_mcp_app`` builds it from the deployment's environment for the public site
 (``lifescape.web.create_hosted_site``); with a setting missing or unusable, every owner path
 answers 503 naming the variables, so the site's pages still serve.
@@ -68,6 +70,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from lifescape.cron import CRON_PATH, CRON_SECRET_ENV, daily_calls_route
 from lifescape.mcp_server import (
     DAILY_CALLS_ENV,
     CallLimit,
@@ -115,6 +118,7 @@ OWNER_PATHS = (
     REGISTER_PATH,
     GITHUB_CALLBACK_PATH,
     USAGE_PATH,
+    CRON_PATH,
 )
 ALL_METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
 LOGGER = logging.getLogger(__name__)
@@ -489,7 +493,9 @@ def create_owner_http_app(
     ``github_transport`` replaces the network for tests, and ``live_connectors`` the
     public-data connectors (``create_http_app``). ``GET /api/usage`` serves the tool-call counts
     (in the database store, or in this process for any other store) to ``USAGE_TOKEN`` in ``env``;
-    unset, it answers 401 to every request (BUI-2376).
+    unset, it answers 401 to every request (BUI-2376). With a database store, the daily cron
+    ``GET /api/cron/daily-calls`` drops the past days' per-user call counts for ``CRON_SECRET``
+    in ``env`` only (``lifescape.cron``, BUI-2775).
     """
     settings = OAuthSettings.from_env(env)
     limit = CallLimit(per_day=daily_calls_from_env(env)) if call_limit is None else call_limit
@@ -516,6 +522,11 @@ def create_owner_http_app(
     )
     app.router.routes.extend(authorization.routes())
     app.router.routes.append(usage_route(usage, env.get(USAGE_TOKEN_ENV, ""), limit.today))
+    if isinstance(records, DatabaseStore):
+        # Another store counts calls in this process, and they go with it.
+        app.router.routes.append(
+            daily_calls_route(records, env.get(CRON_SECRET_ENV, ""), limit.today)
+        )
     return app
 
 
