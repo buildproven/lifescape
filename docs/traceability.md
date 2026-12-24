@@ -131,8 +131,9 @@ requirements (PRD) ─▶ architecture/design (ADR, docs) ─▶ code ─▶ uni
   signed-in user's GitHub account ID, and `delete_my_data` removes them. The NFR Privacy row therefore
   traces both surfaces: the local boundary (ADR, `src/lifescape/static/scenario.js::save`) and the
   hosted store (`src/lifescape/store_db.py::DatabaseStore`, `src/lifescape/templates/privacy.html`).
-  `tests/test_traceability_privacy.py` proves the row does so (REQ-PRIV-1..2). The quoted PRD
-  text is unchanged: the approved PRD is the owner's decision to amend, not this table's.
+  `tests/test_traceability_privacy.py` proves the row does so (REQ-PRIV-1..2). BUI-2811 amends
+  the PRD NFR Privacy to name this hosted store; its first seven words are unchanged, so the
+  row's quoted prefix stays the same. `tests/test_prd_privacy_hosted.py` proves the amendment.
 - FR17 surface, plugin marketplace (BUI-2236): the public repository is its own one-plugin
   marketplace. `.claude-plugin/marketplace.json` names the marketplace `lifescape` (owner
   `BuildProven`) and lists one plugin, `lifescape`, with `"source": "./"` (the repository root)
