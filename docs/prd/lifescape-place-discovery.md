@@ -242,6 +242,15 @@ This PRD corrects a gap between the original implementation milestone and the in
   version are sufficient to reproduce the ordered result and component scores byte for byte.
 - Privacy: Search profiles and user decisions remain local. No profile content leaves the device
   unless the user explicitly enables a provider in a later approved product requirement.
+  **Amendment (BUI-2811):** this local rule covers the local app (browser state and the local
+  files). The hosted MCP server is the one place profile content leaves the device, and only when
+  the user connects to it and signs in with GitHub. It stores the user's research packets (the
+  search profile and brief, candidate towns, fetched evidence with sources and observation dates,
+  and the user's approvals and rejections) and run report indexes in the deployment owner's own
+  database, under the signed-in user's GitHub account ID, with a per-account daily tool-call count
+  for the daily limit. Each hosted tool reads and writes only the signed-in user's records,
+  `delete_my_data` removes that user's packets and report indexes, the server does not sell, share,
+  or analyze them, and the hosted privacy page says all of this.
 - Local-state compatibility: The browser state uses integer `schema_version: 1`. Additive optional
   fields do not change that version. A breaking shape change requires a tested migration to the
   next integer version. Without a migration, the app preserves the original value under a backup
