@@ -40,7 +40,7 @@ authorization server (BUI-2010).
 
 | Route | Purpose | Notes |
 |---|---|---|
-| `/api/mcp` | MCP Streamable HTTP endpoint (stateless, JSON responses) | Bearer access token required; 401 with a `resource_metadata` challenge without one |
+| `/api/mcp` | MCP Streamable HTTP endpoint (stateless, JSON responses) | Bearer access token required; 401 with a `resource_metadata` challenge without one. A signed-in GET answers 405 (`Allow: POST`). Each request answers within 8 s; past it, JSON-RPC error -32001 names the method (and tool). `fetch_live_evidence` stops its public-data calls at 6 s, with an error that names the API (BUI-2337) |
 | `GET /.well-known/oauth-protected-resource` | Protected-resource metadata | Names the authorization server |
 | `GET /.well-known/oauth-authorization-server` | Authorization-server metadata | CORS open |
 | `GET, POST /authorize` | Authorization request; starts the GitHub sign-in | Body size limit |
