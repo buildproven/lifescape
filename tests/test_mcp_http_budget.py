@@ -9,6 +9,12 @@ process; outbound calls are stubs, so no test reaches a network.
 - REQ-1: an authed request of any kind gets its answer in under 10 s.
 - REQ-2: an outbound call that does not answer in time gives a JSON-RPC error naming the call.
 - REQ-3: every /api/mcp answer is logged with its JSON-RPC method, status and duration.
+
+The BUI-2337 card named ``tests/test_mcp_http.py`` for these tests; this file holds them instead
+(BUI-2814). ``tests/test_mcp_http.py`` tests the OAuth and tool-set contract of the bare MCP
+app on a test origin. These tests need the public site with the hosted MCP mounted at
+``HOSTED_ORIGIN``, a cold lifespan per test and stubbed outbound connectors, so they keep their
+own fixtures here.
 """
 
 from __future__ import annotations
