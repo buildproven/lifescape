@@ -194,11 +194,13 @@ def issuer_identifier(issuer_url: str) -> str:
 class _RpcCall:
     """What one /api/mcp request asks for, as far as its body tells: ``-`` when there is no
     body to read (not a POST), ``unparsed`` when it is not one JSON-RPC message, ``oversized``
-    when it is longer than ``MAX_NAMED_BODY_BYTES``."""
+    when it is longer than ``MAX_NAMED_BODY_BYTES``. ``notification`` is true for a message with
+    a method and no ``id`` member, which the client expects no answer to (BUI-2815)."""
 
     method: str = "-"
     request_id: str | int | None = None
     tool: str | None = None
+    notification: bool = False
 
     @property
     def label(self) -> str:
@@ -223,7 +225,7 @@ def _rpc_call(body: bytes) -> _RpcCall:
     tool = None
     if method == "tools/call" and isinstance(params, dict):
         tool = _loggable(params.get("name")) or "unnamed"
-    return _RpcCall(method, request_id, tool)
+    return _RpcCall(method, request_id, tool, notification="id" not in message)
 
 
 def _log_answer(http_method: str, call: _RpcCall, status: int | str, duration_ms: int) -> None:
@@ -282,9 +284,10 @@ class HostedRequestGuard:
 
     ``budget_seconds`` unset, ``REQUEST_BUDGET_SECONDS`` is read at each request. Past the
     budget, a request with no answer yet gets a JSON-RPC error (HTTP 200, the request's id) that
-    names its method and tool. A POST's body (up to ``MAX_NAMED_BODY_BYTES``) is read to name
-    them and then handed on unchanged, so the OAuth challenge and the transport see the request
-    as it came.
+    names its method and tool; a notification (no ``id``) gets 202 Accepted with no body, as the
+    Streamable HTTP transport answers one (BUI-2815). A POST's body (up to
+    ``MAX_NAMED_BODY_BYTES``) is read to name them and then handed on unchanged, so the OAuth
+    challenge and the transport see the request as it came.
     """
 
     def __init__(self, app: ASGIApp, budget_seconds: float | None = None) -> None:
@@ -330,6 +333,8 @@ class HostedRequestGuard:
 
     @staticmethod
     def _overdue(call: _RpcCall, seconds: float) -> Response:
+        if call.notification:
+            return Response(status_code=202)
         data: dict[str, Any] = {"method": call.method}
         if call.tool is not None:
             data["tool"] = call.tool
