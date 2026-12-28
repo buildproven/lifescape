@@ -50,7 +50,7 @@ from lifescape.discovery import (
 )
 from lifescape.evidence import validate_unique_headers
 from lifescape.mcp_http import create_hosted_mcp_app
-from lifescape.models import GateState, RunResult
+from lifescape.models import GateState, MetricDefinition, RunResult
 from lifescape.pipeline import execute_run
 from lifescape.research import (
     ClaudeDiscoveryProvider,
@@ -67,6 +67,7 @@ from lifescape.research import (
     SearchBrief,
     create_packet,
     export_approved_evidence,
+    export_approved_manifest,
     promote_evidence,
     promote_fetched_evidence,
     readiness_for,
@@ -1194,8 +1195,11 @@ def create_app(
         except ResearchError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    @app.get("/api/research/packets/{packet_id}/evidence.csv")
-    def export_research_evidence(packet_id: str) -> Response:
+    def export_complete_packet(
+        packet_id: str,
+        suffix: str,
+        render: Callable[[tuple[PromotionResult, ...], tuple[MetricDefinition, ...]], str],
+    ) -> Response:
         if hosted_demo:
             raise HTTPException(status_code=404, detail="the hosted site has no application API")
         try:
@@ -1209,15 +1213,26 @@ def create_app(
             promotions = tuple(promoted_evidence.get(packet.id, ()))
             try:
                 require_complete_packet_evidence(packet, metrics, promotions)
-                csv_text = export_approved_evidence(promotions, metrics)
+                csv_text = render(promotions, metrics)
             except ResearchError as exc:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
         return Response(
             csv_text,
             media_type="text/csv",
-            headers={
-                "Content-Disposition": f'attachment; filename="{packet.id}-approved-evidence.csv"'
-            },
+            headers={"Content-Disposition": f'attachment; filename="{packet.id}-{suffix}"'},
+        )
+
+    @app.get("/api/research/packets/{packet_id}/evidence.csv")
+    def export_research_evidence(packet_id: str) -> Response:
+        return export_complete_packet(packet_id, "approved-evidence.csv", export_approved_evidence)
+
+    @app.get("/api/research/packets/{packet_id}/manifest.csv")
+    def export_research_manifest(packet_id: str) -> Response:
+        """The per-metric provenance manifest that ``audit-evidence --manifest`` needs."""
+        return export_complete_packet(
+            packet_id,
+            "approved-manifest.csv",
+            lambda promotions, _metrics: export_approved_manifest(promotions),
         )
 
     @app.post("/api/run")
