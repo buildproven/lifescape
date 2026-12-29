@@ -11,7 +11,10 @@
   --lichen: #cdd990;
   --clay: #bd5f3b;
   --clay-dark: #94452c;
-  --blue-pencil: #587883;
+
+  /* Behind text: --clay is too light for it (WCAG AA). */
+  --clay-fill: #a8502f;
+  --blue-pencil: #4c6b76;
   --rule: rgba(27, 42, 34, 0.2);
   --fine-rule: rgba(27, 42, 34, 0.1);
   --page: min(1480px, calc(100vw - 72px));
@@ -749,7 +752,7 @@ a:focus-visible {
   top: -28px;
   right: 50px;
   padding: 9px 18px;
-  background: var(--clay);
+  background: var(--clay-fill);
   color: var(--paper-light);
   font-family: var(--mono);
   font-size: 8px;
@@ -896,12 +899,12 @@ a:focus-visible {
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: end;
   gap: 70px;
-  background: var(--clay);
+  background: var(--clay-fill);
   color: var(--paper-light);
 }
 
 .final-cta .kicker {
-  color: var(--pine-deep);
+  color: var(--paper-light);
 }
 
 .final-cta h2 {
