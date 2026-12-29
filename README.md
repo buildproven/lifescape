@@ -5,9 +5,19 @@
 Lifescape is free for everyone under the [MIT License](LICENSE), with no paid tier. You need only
 your own Claude account. Claude gets a skill with the decision workflow (discover towns, build a
 shortlist, gather evidence, approve each value yourself, and compare finalists) and an MCP server
-with the Lifescape tools. Connect the hosted server from claude.ai, or run the server on your
-computer with the desktop extension. The engines find, gate, and rank; Claude only explains the
-tool results.
+with the Lifescape tools. Install the plugin in Claude Code, connect the hosted server from
+claude.ai, or run the server on your computer with the desktop extension. The engines find, gate,
+and rank; Claude only explains the tool results.
+
+### Install the plugin in Claude Code
+
+This public repository is its own plugin marketplace. Add it, then install the plugin, which
+gives you the skill and the hosted server:
+
+```text
+/plugin marketplace add buildproven/lifescape
+/plugin install lifescape@lifescape
+```
 
 ### Connect from claude.ai
 
@@ -40,8 +50,9 @@ evidence, and reports stay on your machine.
 3. **Skill:** in Claude, go to Customize > Skills, add a skill, choose "Upload a skill", and upload
    `lifescape-skill.zip`.
 
-**Claude Code:** add the server straight from GitHub, and unzip `lifescape-skill.zip` into
-`~/.claude/skills` (it holds one `lifescape` folder):
+**Claude Code, local server:** to run the server on your computer instead of the plugin's hosted
+server, add it straight from GitHub, and unzip `lifescape-skill.zip` into `~/.claude/skills` (it
+holds one `lifescape` folder):
 
 ```bash
 claude mcp add --transport stdio --scope user lifescape \
@@ -149,9 +160,15 @@ these:
 | `LIFESCAPE_SIGNUP`                     | optional: `open`, any GitHub login; unset or `owner`, owner only    |
 | `LIFESCAPE_DAILY_CALLS`                | optional: tool calls per user per UTC day, default 200              |
 | `CRON_SECRET`                          | optional: the daily cron's key, such as `openssl rand -hex 32`      |
+| `USAGE_TOKEN`                          | optional: your admin key for `GET /api/usage` (tool-call counts)    |
 
 If one is missing or unusable, `/api/mcp` answers 503 with the names to set or fix (never the
 values), and the landing, demo, and privacy pages still serve.
+
+To read the tool calls per UTC day, tool, and outcome for the last 30 days, set `USAGE_TOKEN`
+(such as `openssl rand -base64 48`) and send `GET /api/usage` with
+`Authorization: Bearer <USAGE_TOKEN>`. The counts hold no user ID, arguments, or results. Without
+`USAGE_TOKEN`, the route answers 401 to everyone.
 
 Once a day (00:xx UTC), Vercel's cron calls `GET /api/cron/daily-calls` (`vercel.json`) with
 `Authorization: Bearer <CRON_SECRET>`; it deletes the per-user call counts of past days, so no

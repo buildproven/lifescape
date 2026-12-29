@@ -57,7 +57,11 @@ def test_req_free_1_first_section_downloads_both_release_assets() -> None:
 def test_req_free_1_first_section_has_no_private_marketplace_install() -> None:
     section = _first_section()
     assert "buildproven/claude-plugins" not in section
-    assert "/plugin install" not in section
+    # BUI-2812: the only plugin install is the public one from this repository's marketplace.
+    installs = re.findall(r"/plugin install \S+", section)
+    assert installs == ["/plugin install lifescape@lifescape"], installs
+    marketplaces = re.findall(r"/plugin marketplace add \S+", section)
+    assert marketplaces == ["/plugin marketplace add buildproven/lifescape"], marketplaces
     assert "Add marketplace" not in section
 
 
