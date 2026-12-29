@@ -122,6 +122,13 @@ PUBLIC_PAGES: dict[str, dict[str, str]] = {
             "What the hosted Lifescape server stores, who can sign in, and how to delete the data."
         ),
     },
+    "/terms": {
+        "path": "/terms",
+        "title": "Terms — Lifescape",
+        "description": (
+            "Terms of use for Lifescape: research help, not advice. No warranty, limited liability."
+        ),
+    },
 }
 # Tab and home-screen icons in ``static/site``, served at the site root.
 SITE_ROOT_FILES = {
@@ -662,6 +669,7 @@ def create_app(
     demo_template = template_environment.get_template("demo.html")
     app_template = template_environment.get_template("app.html")
     privacy_template = template_environment.get_template("privacy.html")
+    terms_template = template_environment.get_template("terms.html")
     app.mount("/static", StaticFiles(directory=package_dir / "static"), name="static")
     root_output = (output_dir or Path("outputs/app")).resolve()
     run_directories: dict[str, Path] = {}
@@ -767,6 +775,13 @@ def create_app(
         if not hosted_demo:
             raise HTTPException(status_code=404, detail="the local app has no hosted privacy page")
         return HTMLResponse(privacy_template.render(page=PUBLIC_PAGES["/privacy"]))
+
+    @app.get("/terms", include_in_schema=False)
+    def terms_of_use() -> HTMLResponse:
+        """The hosted server's terms of use, linked from every public page."""
+        if not hosted_demo:
+            raise HTTPException(status_code=404, detail="the local app has no hosted terms page")
+        return HTMLResponse(terms_template.render(page=PUBLIC_PAGES["/terms"]))
 
     site_dir = package_dir / "static" / "site"
 
